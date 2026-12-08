@@ -1,0 +1,11 @@
+code,label,value,value,flag,date,details
+00007,Leading zeros preserved,0,0.0,false,2026-01-01,Zero and false are NOT null or empty
+00123,Explicit unquoted null,null,100,true,2026-02-14,Col 3 is Null (unquoted)
+00456,Quoted string null,"null",20,false,2026-03-30,"Col 3 is String(""null""), NOT Null!"
+00789,Empty string field,,5,true,2026-04-15,Col 3 is Empty (""""), NOT Null or Missing
+00999,Short ragged row,42
+01000,Extra column row,99,12.5,true,2026-05-01,"Multiline note:
+Line 2 with ""escaped quotes""
+Line 3 with very long text to demonstrate truncation indicator in table view and full inspection on Enter",unexpected_extra_field
+01001,Large int (>i64 stays string),99999999999999999999999999,3.14159,false,2026-06-21,Precision preserved losslessly as String
+01002,Special tokens stay string,inf,NaN,true,2026-07-04,Words 'inf' and 'NaN' do not silently coerce to floats

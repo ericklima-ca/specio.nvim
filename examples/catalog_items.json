@@ -1,0 +1,62 @@
+[
+  {
+    "sku": "00101",
+    "name": "Laptop Pro 14",
+    "category": "Electronics",
+    "price": 1299.99,
+    "in_stock": true,
+    "stock": 120,
+    "specs": { "cpu": "M4", "ram_gb": 16, "storage_gb": 512 },
+    "tags": ["featured", "portable"]
+  },
+  {
+    "sku": "00102",
+    "name": "4K Reference Monitor",
+    "category": "Electronics",
+    "price": 549.50,
+    "in_stock": true,
+    "stock": 42,
+    "specs": { "size_in": 27, "panel": "IPS", "refresh_hz": 120 },
+    "tags": ["studio", "4k"]
+  },
+  {
+    "sku": "00103",
+    "name": "Mechanical Keyboard",
+    "category": "Accessories",
+    "price": 149.00,
+    "in_stock": true,
+    "stock": 210,
+    "specs": { "switches": "tactile", "layout": "75%" },
+    "tags": ["wireless", "hot-swap"]
+  },
+  {
+    "sku": "00104",
+    "name": "Ergonomic Mouse",
+    "category": "Accessories",
+    "price": 79.95,
+    "in_stock": false,
+    "stock": 0,
+    "notes": null,
+    "tags": ["ergonomic"]
+  },
+  {
+    "sku": "00105",
+    "name": "Studio Headphones",
+    "category": "Audio",
+    "price": 249.00,
+    "in_stock": true,
+    "stock": 65,
+    "notes": "",
+    "specs": { "impedance_ohm": 250, "open_back": true }
+  },
+  {
+    "sku": "00106",
+    "name": "Thunderbolt Dock",
+    "category": "Accessories",
+    "price": 199.00,
+    "in_stock": true,
+    "stock": 38,
+    "specs": { "ports": 12, "power_delivery_w": 96 },
+    "tags": ["usb4", "desk"]
+  }
+]

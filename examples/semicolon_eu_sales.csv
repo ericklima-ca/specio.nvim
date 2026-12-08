@@ -1,0 +1,11 @@
+﻿invoice_no;city;country;quarter;units;unit_price_eur;total_eur;paid;comment
+EU-001;München;DE;2026-Q3;42;125.50;5271.00;true;Standard delivery
+EU-002;Zürich;CH;2026-Q3;18;310.00;5580.00;true;Customs cleared
+EU-003;São Paulo;BR;2026-Q3;60;89.90;5394.00;false;Awaiting wire transfer
+EU-004;København;DK;2026-Q3;15;240.00;3600.00;true;null
+EU-005;Kraków;PL;2026-Q3;95;45.00;4275.00;true;""
+EU-006;Málaga;ES;2026-Q4;27;199.00;5373.00;true;Auto-detected semicolon delimiter
+EU-007;Lyon;FR;2026-Q4;0;150.00;0.00;false;Cancelled line item
+EU-008;Göteborg;SE;2026-Q4;33;215.25;7103.25;true;Priority freight
+EU-009;Wien;AT;2026-Q4;50;72.00;3600.00;true;UTF-8 BOM stripped cleanly
+EU-010;Lisboa;PT;2026-Q4;12;420.00;5040.00;false;Net 60 invoice

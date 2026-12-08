@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-05T15:00:01Z","level":"info","message":"Gateway listener ready","service":"edge-gateway","port":443,"tls":"1.3"}
+{"timestamp":"2026-12-05T15:00:02Z","level":"debug","message":"Route table synchronized","service":"edge-gateway","routes":48,"checksum":"9a81f2c"}
+{"timestamp":"2026-12-05T15:00:04Z","level":"info","message":"Request served","service":"edge-gateway","request_id":"req_01A","method":"GET","path":"/v1/catalog","status":200,"latency_ms":18}
+{"timestamp":"2026-12-05T15:00:07Z","level":"warn","message":"Upstream response approaching SLA budget","service":"edge-gateway","request_id":"req_02B","upstream":"pricing-svc","latency_ms":940}
+{"timestamp":"2026-12-05T15:00:09Z","level":"error","message":"Upstream connection reset by peer","service":"edge-gateway","request_id":"req_03C","upstream":"inventory-svc","status":502,"retryable":true}
+{"timestamp":"2026-12-05T15:00:10Z","level":"info","message":"Circuit breaker half-open probe succeeded","service":"edge-gateway","upstream":"inventory-svc","latency_ms":24}
+{"timestamp":"2026-12-05T15:00:14Z","level":"fatal","message":"Certificate reload failed: permission denied","service":"edge-gateway","path":"/etc/certs/live.key","errno":13}
+{"timestamp":"2026-12-05T15:00:16Z","level":"trace","message":"Keepalive pool stats","service":"edge-gateway","open_sockets":19,"idle_sockets":14}

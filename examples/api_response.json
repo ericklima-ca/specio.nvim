@@ -1,0 +1,52 @@
+{
+  "request_id": "req_01JFK9X2A4",
+  "status": "ok",
+  "user": {
+    "id": 1024,
+    "snowflake_id": 9007199254740999,
+    "name": "Alice Mercer",
+    "email": "alice@specio.dev",
+    "active": true,
+    "suspended": false,
+    "nickname": null,
+    "bio": "",
+    "roles": ["admin", "analyst", "reviewer"]
+  },
+  "workspace": {
+    "name": "Analytics Core",
+    "tier": "enterprise",
+    "quotas": {
+      "max_rows": 1000000,
+      "max_exports_per_day": 500,
+      "retention_days": 90
+    },
+    "feature_flags": {
+      "tree/virtualized": true,
+      "tilde~escape": "RFC 6901 pointer test",
+      "streaming_jsonl": true
+    }
+  },
+  "recent_events": [
+    {
+      "event": "dataset.opened",
+      "format": "csv",
+      "elapsed_ms": 44.7
+    },
+    {
+      "event": "query.filtered",
+      "matches": 40000,
+      "elapsed_ms": 100.8
+    },
+    {
+      "event": "export.completed",
+      "format": "json",
+      "bytes": 18420
+    }
+  ],
+  "metadata": {
+    "region": "us-east-1",
+    "schema_version": "2.1",
+    "schema_version": "2.2-duplicate-key-demo",
+    "notes": "Press Space to expand/collapse, E for recursive expand, / to search deeply nested keys or values, Enter to inspect, gp to copy JSON Pointer, gd to jump to source."
+  }
+}

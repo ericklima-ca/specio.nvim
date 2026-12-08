@@ -1,0 +1,21 @@
+timestamp	host	region	service	cpu_pct	mem_gib	p50_ms	p99_ms	errors	healthy	note
+2026-12-05T14:00:00Z	prod-api-01	us-east-1	gateway	34.2	6.4	12.4	48.2	0	true	nominal
+2026-12-05T14:00:00Z	prod-api-02	us-east-1	gateway	38.9	6.8	14.1	52.0	0	true	nominal
+2026-12-05T14:00:00Z	prod-api-03	eu-west-1	gateway	41.5	7.1	18.6	74.5	1	true	minor retry spike
+2026-12-05T14:00:00Z	prod-db-01	us-east-1	postgres	62.8	28.4	3.2	19.8	0	true	primary node
+2026-12-05T14:00:00Z	prod-db-02	us-east-1	postgres	29.1	26.9	2.8	15.4	0	true	read replica
+2026-12-05T14:00:00Z	prod-db-03	eu-west-1	postgres	78.4	30.2	8.9	245.6	14	false	vacuum contention detected
+2026-12-05T14:05:00Z	prod-api-01	us-east-1	gateway	45.0	6.6	15.0	61.2	0	true	nominal
+2026-12-05T14:05:00Z	prod-api-02	us-east-1	gateway	89.3	11.4	42.7	412.9	37	false	upstream timeout to prod-db-03
+2026-12-05T14:05:00Z	prod-api-03	eu-west-1	gateway	53.2	7.5	22.0	110.4	3	true	elevated latency
+2026-12-05T14:05:00Z	prod-worker-01	us-east-1	indexer	71.6	14.2	95.0	310.0	0	true	batch backfill active
+2026-12-05T14:05:00Z	prod-worker-02	us-west-2	indexer	19.4	5.1	28.5	82.1	0	true	idle queue
+2026-12-05T14:05:00Z	prod-cache-01	us-east-1	redis	12.1	18.0	0.4	1.9	0	true	99.4% hit rate
+2026-12-05T14:05:00Z	prod-cache-02	eu-west-1	redis	14.8	18.2	0.5	2.3	0	true	99.1% hit rate
+2026-12-05T14:10:00Z	prod-api-01	us-east-1	gateway	36.4	6.5	13.1	49.7	0	true	nominal
+2026-12-05T14:10:00Z	prod-api-02	us-east-1	gateway	41.0	7.0	16.2	68.4	2	true	recovering
+2026-12-05T14:10:00Z	prod-db-03	eu-west-1	postgres	94.7	31.8	31.5	890.2	82	false	CRITICAL: connection pool saturated
+2026-12-05T14:10:00Z	prod-worker-01	us-east-1	indexer	68.2	14.0	88.0	275.4	0	true	batch 80% complete
+2026-12-05T14:10:00Z	prod-worker-02	us-west-2	indexer	21.0	5.3	30.1	91.0	0	true	null
+2026-12-05T14:15:00Z	prod-db-03	eu-west-1	postgres	51.2	27.5	6.4	44.1	0	true	pool limits adjusted — stable
+2026-12-05T14:15:00Z	prod-api-02	us-east-1	gateway	33.8	6.3	12.9	45.0	0	true	nominal

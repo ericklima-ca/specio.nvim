@@ -1,0 +1,22 @@
+local h = require("tests.lua.harness")
+local tree_view_mod = require("specio.views.tree")
+
+h.describe("specio.views.tree pure helpers", function()
+  h.it("parses search prefixes (key:, val:, re:, cs:) cleanly", function()
+    local p1 = tree_view_mod.parse_search_input("alice")
+    h.assert.eq(p1.query, "alice")
+    h.assert.eq(p1.mode, "plain")
+    h.assert.eq(p1.target, "both")
+    h.assert.eq(p1.case_sensitive, false)
+
+    local p2 = tree_view_mod.parse_search_input("key:re:cs:^user_")
+    h.assert.eq(p2.query, "^user_")
+    h.assert.eq(p2.mode, "regex")
+    h.assert.eq(p2.target, "keys")
+    h.assert.eq(p2.case_sensitive, true)
+
+    local p3 = tree_view_mod.parse_search_input("val:timeout")
+    h.assert.eq(p3.query, "timeout")
+    h.assert.eq(p3.target, "values")
+  end)
+end)

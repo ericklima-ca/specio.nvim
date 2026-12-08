@@ -1,0 +1,43 @@
+local h = require("tests.lua.harness")
+local text = require("specio.utils.text")
+
+h.describe("specio.utils.text", function()
+  h.it("formats integers and bytes readably", function()
+    h.assert.eq(text.format_int(0), "0")
+    h.assert.eq(text.format_int(12480), "12,480")
+    h.assert.eq(text.format_int(1000000), "1,000,000")
+    h.assert.eq(text.format_bytes(512), "512 B")
+    h.assert.eq(text.format_bytes(2048), "2.0 KiB")
+  end)
+
+  h.it("truncates and pads ASCII and multibyte Unicode to exact display widths", function()
+    local s, trunc = text.fit_cell("Laptop", 10, "left", "…", false)
+    h.assert.eq(trunc, false)
+    h.assert.eq(vim.fn.strdisplaywidth(s), 10)
+    h.assert.eq(s, "Laptop    ")
+
+    local n, ntrunc = text.fit_cell("999.00", 10, "right", "…", false)
+    h.assert.eq(ntrunc, false)
+    h.assert.eq(n, "    999.00")
+
+    local cut, was_cut = text.fit_cell("SuperLongProductName", 8, "left", "…", false)
+    h.assert.eq(was_cut, true)
+    h.assert.eq(vim.fn.strdisplaywidth(cut), 8)
+    h.assert.matches(cut, "…$")
+
+    local cjk, cjk_cut = text.fit_cell("日本語テスト", 7, "left", "…", false)
+    h.assert.eq(cjk_cut, true)
+    h.assert.eq(vim.fn.strdisplaywidth(cjk), 7)
+  end)
+
+  h.it("provides ASCII fallbacks when icons are disabled", function()
+    local ascii = text.glyphs(false)
+    h.assert.eq(ascii.rule, "-")
+    h.assert.eq(ascii.sort_asc, "^")
+    h.assert.eq(ascii.missing, "<missing>")
+
+    local uni = text.glyphs(true)
+    h.assert.eq(uni.rule, "─")
+    h.assert.eq(uni.sort_asc, "▲")
+  end)
+end)

@@ -1,0 +1,37 @@
+local h = require("tests.lua.harness")
+local wb_mod = require("specio.views.workbook")
+
+h.describe("specio.views.workbook pure helpers", function()
+  h.it("converts Excel column indices and parses cell references", function()
+    h.assert.eq(wb_mod.col_letters(0), "A")
+    h.assert.eq(wb_mod.col_letters(2), "C")
+    h.assert.eq(wb_mod.col_letters(25), "Z")
+    h.assert.eq(wb_mod.col_letters(26), "AA")
+    h.assert.eq(wb_mod.col_letters(701), "ZZ")
+
+    local r1, c1 = wb_mod.parse_cell_ref("D5")
+    h.assert.eq(r1, 4)
+    h.assert.eq(c1, 3)
+
+    local r2, c2 = wb_mod.parse_cell_ref("$AA$12")
+    h.assert.eq(r2, 11)
+    h.assert.eq(c2, 26)
+
+    local bad_r, bad_c = wb_mod.parse_cell_ref("invalid")
+    h.assert.eq(bad_r, nil)
+    h.assert.eq(bad_c, nil)
+  end)
+
+  h.it("parses workbook search prefixes (re:, cs:, nofx:)", function()
+    local p1 = wb_mod.parse_search_input("SUM(")
+    h.assert.eq(p1.query, "SUM(")
+    h.assert.eq(p1.mode, "plain")
+    h.assert.eq(p1.include_formulas, true)
+
+    local p2 = wb_mod.parse_search_input("re:cs:nofx:^Laptop")
+    h.assert.eq(p2.query, "^Laptop")
+    h.assert.eq(p2.mode, "regex")
+    h.assert.eq(p2.case_sensitive, true)
+    h.assert.eq(p2.include_formulas, false)
+  end)
+end)

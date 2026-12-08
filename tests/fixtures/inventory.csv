@@ -1,0 +1,9 @@
+SKU,Product,Category,Stock,Price,Active,RestockDate,Notes
+00101,Laptop Pro 14,Electronics,120,1299.99,true,2026-11-15,Flagship model
+00102,4K Monitor,Electronics,84,349.50,true,2026-11-20,null
+00103,Mechanical Keyboard,Accessories,210,89.00,true,2026-11-22,""
+00104,Wireless Mouse,Accessories,0,39.95,false,2026-10-01,"Backordered
+Expected next month"
+00105,USB-C Dock,Accessories,45,149.00,true,2026-11-28,"Contains ""quoted"" text, and commas"
+00106,Studio Headset,Audio,15,59.00,false,2026-11-05,"null"
+00107,Desk Mat,Accessories,300,24.50,true,2026-12-01

@@ -1,0 +1,25 @@
+2026-12-05T14:19:58.102Z INFO  [boot] Starting specio-api v2.4.1 (env=production, workers=8)
+2026-12-05T14:19:58.415Z DEBUG [config] Loaded TLS certificates from /etc/specio/certs/server.pem
+2026-12-05T14:19:59.004Z INFO  [db] Connected to primary PostgreSQL pool (max_conns=32, latency=4ms)
+2026-12-05T14:20:01.220Z TRACE [http] GET /healthz -> 200 OK (0.4ms)
+2026-12-05T14:20:03.881Z INFO  [auth] Issued session token for user=alice@specio.dev (role=admin)
+2026-12-05T14:20:06.112Z WARN  [cache] Redis cache miss ratio reached 38.4% (threshold=30.0%)
+2026-12-05T14:20:08.509Z ERROR [orders] Failed to persist order #ORD-99412: database pool timeout after 5000ms
+  at specio_db::pool::acquire (crates/db/src/pool.rs:142)
+  at specio_api::orders::create_order (crates/api/src/orders.rs:89)
+  at tower_http::trace::on_request (vendor/tower/src/trace.rs:211)
+Caused by: pool timed out while waiting for an open connection (active=32, idle=0)
+2026-12-05T14:20:09.104Z WARN  [orders] Retrying order #ORD-99412 via read-write failover replica (attempt 1/3)
+2026-12-05T14:20:09.618Z INFO  [orders] Order #ORD-99412 committed on retry (latency=514ms)
+{"timestamp":"2026-12-05T14:20:11.003Z","level":"warn","message":"Slow checkout query detected","query_ms":1420,"table":"orders","region":"us-east-1"}
+time=2026-12-05T14:20:12.440Z level=info msg="Export job completed" job_id=exp_01JFK rows=45000 format=csv
+Unstructured diagnostic note: fallback worker GC cycle reclaimed 128 MiB in 14ms
+2026-12-05T14:20:15.901Z ERROR [billing] Webhook signature verification failed for stripe_evt_8821a
+  at specio_billing::webhook::verify_hmac (crates/billing/src/webhook.rs:64)
+  at specio_api::routes::stripe_hook (crates/api/src/routes.rs:301)
+2026-12-05T14:20:18.002Z FATAL [worker-3] Unrecoverable out-of-memory panic in PDF renderer subprocess
+  stack backtrace:
+  at renderer::canvas::allocate_surface (crates/render/src/canvas.rs:218)
+  at worker::job_runner::execute (crates/worker/src/runner.rs:95)
+2026-12-05T14:20:19.250Z INFO  [supervisor] Respawned worker-3 cleanly (pid=49102, memory_limit=512MiB)
+2026-12-05T14:20:21.000Z DEBUG [metrics] Flushed 142 telemetry counters to local ring buffer

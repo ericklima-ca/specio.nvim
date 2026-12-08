@@ -1,0 +1,33 @@
+order_id,customer,email,country,postal_code,status,items,subtotal,discount,total,created_at,notes
+0001001,Alice Johnson,alice@example.com,US,02115,delivered,3,249.50,25.00,224.50,2026-11-01T09:14:22Z,Leave at front desk
+0001002,José Martínez,jose.m@example.es,ES,08001,delivered,1,89.00,0.00,89.00,2026-11-01T10:32:05Z,""
+0001003,Renée Dubois,renee@example.fr,FR,75008,shipped,2,410.00,41.00,369.00,2026-11-01T11:45:19Z,Fragile — handle with care
+0001004,佐藤 健,ken.sato@example.jp,JP,100-0001,delivered,5,1280.00,100.00,1180.00,2026-11-01T13:02:44Z,"Corporate account, net-30 terms"
+0001005,Liam O'Connor,liam@example.ie,IE,D02 X285,cancelled,0,0.00,0.00,0.00,2026-11-01T14:18:00Z,Customer cancelled before dispatch
+0001006,Sofia Rossi,sofia@example.it,IT,00184,refunded,1,199.99,0.00,-199.99,2026-11-02T08:05:11Z,"Returned item:
+Wrong size ordered"
+0001007,Marcus Vance,marcus@example.com,US,07030,delivered,4,612.40,0.00,612.40,2026-11-02T09:50:37Z,null
+0001008,Priya Nair,priya@example.in,IN,560001,processing,2,320.00,32.00,288.00,2026-11-02T11:12:08Z,Express air requested
+0001009,Lucas Lindqvist,lucas@example.se,SE,111 22,delivered,1,59.00,0.00,59.00,2026-11-02T15:27:49Z,""
+0001010,Emma Müller,emma@example.de,DE,01067,shipped,6,945.00,94.50,850.50,2026-11-02T16:40:15Z,"Includes ""VIP"" gift wrap"
+0001011,Noah Kim,noah.kim@example.kr,KR,04524,delivered,3,450.00,0.00,450.00,2026-11-03T07:33:01Z,null
+0001012,Camila Silva,camila@example.br,BR,01310-100,delivered,2,175.80,17.58,158.22,2026-11-03T10:04:55Z,Apartment 4B
+0001013,Ethan Brooks,ethan@example.com,US,10001,pending,1,1299.99,0.00,1299.99,2026-11-03T12:19:40Z,Awaiting fraud review
+0001014,Hannah Wright,hannah@example.uk,GB,SW1A 1AA,delivered,2,148.00,10.00,138.00,2026-11-03T14:55:12Z,""
+0001015,Mateo Herrera,mateo@example.mx,MX,06600,shipped,4,512.00,51.20,460.80,2026-11-03T17:22:30Z,Call upon arrival
+0001016,Chloe Tan,chloe@example.sg,SG,018956,delivered,1,79.95,0.00,79.95,2026-11-04T06:11:09Z,null
+0001017,Oliver Grant,oliver@example.ca,CA,M5V 2T6,refunded,2,260.00,0.00,-260.00,2026-11-04T09:44:18Z,"Damaged in transit:
+Box crushed on corner"
+0001018,Amara Okafor,amara@example.ng,NG,100001,processing,3,389.00,19.45,369.55,2026-11-04T11:30:02Z,Signature required
+0001019,Freja Holm,freja@example.dk,DK,0900,delivered,1,42.50,0.00,42.50,2026-11-04T13:47:29Z,""
+0001020,Daniel Park,daniel@example.com,US,02139,delivered,7,1840.00,184.00,1656.00,2026-11-04T16:08:53Z,Bulk academic order
+0001021,Elena Petrov,elena@example.bg,BG,1000,shipped,2,215.00,0.00,215.00,2026-11-05T08:19:41Z,null
+0001022,Gabriel Costa,gabriel@example.pt,PT,1100-148,delivered,1,129.00,12.90,116.10,2026-11-05T10:52:16Z,Left with concierge
+0001023,Zara Al-Mansoor,zara@example.ae,AE,00000,delivered,4,980.00,49.00,931.00,2026-11-05T12:15:33Z,Priority courier
+0001024,Owen Davis,owen@example.au,AU,2000,cancelled,0,0.00,0.00,0.00,2026-11-05T14:03:27Z,Duplicate checkout
+0001025,Mei Ling,mei@example.tw,TW,100,delivered,2,310.00,0.00,310.00,2026-11-05T18:29:10Z,""
+0001026,Henrik Solberg,henrik@example.no,NO,0150,shipped,3,540.00,54.00,486.00,2026-11-06T07:45:00Z,Cold-weather packaging
+0001027,Maya Patel,maya@example.com,US,06511,delivered,1,34.99,0.00,34.99,2026-11-06T09:11:48Z,null
+0001028,Sébastien Roy,seb@example.ca,CA,H2Y 1C6,processing,5,775.00,77.50,697.50,2026-11-06T11:38:22Z,"Multi-box shipment (2 of 2)"
+0001029,Ananya Rao,ananya@example.in,IN,400001,delivered,2,165.00,0.00,165.00,2026-11-06T14:02:19Z,""
+0001030,Klara Novak,klara@example.cz,CZ,110 00,delivered,1,299.00,30.00,269.00,2026-11-06T17:15:44Z,Repeat customer

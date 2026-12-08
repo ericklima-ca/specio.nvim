@@ -1,0 +1,10 @@
+{"seq":1,"ts":"2026-12-05T14:00:01Z","level":"INFO","service":"auth","action":"login","latency_ms":18.4,"ok":true,"actor":{"user_id":1024,"ip":"10.0.4.12"}}
+{"seq":2,"ts":"2026-12-05T14:00:03Z","level":"INFO","service":"billing","action":"invoice.created","latency_ms":42.1,"ok":true,"amount":249.50,"actor":{"user_id":1088,"org":"acme"}}
+{"seq":3,"ts":"2026-12-05T14:00:05Z","level":"WARN","service":"gateway","action":"rate_limit.near","latency_ms":184.9,"ok":true,"retries":0,"note":""}
+{"seq":4,"ts":"2026-12-05T14:00:08Z","level":"ERROR","service":"billing","action":"card.declined","latency_ms":310.2,"ok":false,"error_code":"insufficient_funds","actor":{"user_id":1091,"country":"DE"}}
+{malformed json line — isolated cleanly without hiding surrounding records!
+{"seq":6,"ts":"2026-12-05T14:00:12Z","level":"INFO","service":"search","action":"index.refresh","latency_ms":9.7,"ok":true,"docs_indexed":4200,"note":null}
+{"seq":7,"ts":"2026-12-05T14:00:15Z","level":"ERROR","service":"gateway","action":"upstream.timeout","latency_ms":5001.0,"ok":false,"retries":3,"upstream":{"host":"prod-db-03","region":"eu-west-1","pool_wait_ms":4890}}
+{"seq":8,"ts":"2026-12-05T14:00:19Z","level":"INFO","service":"auth","action":"token.refreshed","latency_ms":11.2,"ok":true,"actor":{"user_id":1024,"scopes":["read","write"]}}
+{"seq":9,"ts":"2026-12-05T14:00:24Z","level":"DEBUG","service":"worker","action":"job.completed","latency_ms":612.8,"ok":true,"job":{"id":"job_991","queue":"exports","bytes":94200}}
+{"seq":10,"ts":"2026-12-05T14:00:30Z","level":"INFO","service":"gateway","action":"health.ok","latency_ms":1.4,"ok":true}
