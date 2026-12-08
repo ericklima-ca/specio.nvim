@@ -1,0 +1,17 @@
+# Rust build artifacts
+/core/target/
+**/*.rs.bk
+
+# macOS / Editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Local logs & temporary files
+*.log
+!examples/*.log
+tmp/
+.specio-local/
+examples/*_50k.csv
+
