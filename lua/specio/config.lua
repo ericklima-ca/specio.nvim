@@ -1,0 +1,162 @@
+local M = {}
+
+M.defaults = {
+  core = {
+    path = nil,
+    auto_install = false,
+    log_level = "warn",
+    request_timeout_ms = 30000,
+    shutdown_timeout_ms = 2000,
+  },
+
+  ui = {
+    layout = "tab", -- "tab" | "split" | "vsplit" | "float"
+    icons = true,
+    show_help = true,
+    show_status = true,
+    border = "rounded",
+  },
+
+  table = {
+    row_numbers = true,
+    freeze_header = true,
+    min_column_width = 6,
+    max_column_width = 40,
+    overscan = 20,
+    max_cell_chars = 256,
+  },
+
+  tree = {
+    initial_depth = 1,
+    show_types = true,
+    show_counts = true,
+  },
+
+  workbook = {
+    initial_view = "spreadsheet",
+    show_formula_bar = true,
+  },
+
+  logs = {
+    follow = false,
+    auto_detect = true,
+    max_cached_events = 10000,
+  },
+
+  keymaps = {
+    enabled = true,
+    close = "q",
+    inspect = "<CR>",
+    search = "/",
+    next_match = "n",
+    prev_match = "N",
+    filter = "f",
+    sort = "s",
+    select = "v",
+    yank = "y",
+    goto_source = "gd",
+    goto_row = "go",
+    refresh = "r",
+    help = "?",
+    columns = "c",
+    export = "e",
+    raw = "R",
+    tree = "T",
+    table = "T",
+    resize_wider = ">",
+    resize_narrower = "<",
+    clear_filters = "F",
+    clear_sort = "S",
+  },
+}
+
+local VALID_LOG_LEVELS = { trace = true, debug = true, info = true, warn = true, error = true }
+local VALID_LAYOUTS = { tab = true, split = true, vsplit = true, float = true }
+local VALID_WORKBOOK_VIEWS = { spreadsheet = true, dataset = true }
+
+local current = vim.deepcopy(M.defaults)
+
+---@param opts table|nil
+---@return table
+function M.validate_and_merge(opts)
+  if opts ~= nil and type(opts) ~= "table" then
+    error("specio.setup: options must be a table or nil", 2)
+  end
+
+  local merged = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
+
+  -- Core validation
+  if merged.core.path ~= nil and type(merged.core.path) ~= "string" then
+    error("specio.setup: core.path must be a string or nil", 2)
+  end
+  if type(merged.core.auto_install) ~= "boolean" then
+    error("specio.setup: core.auto_install must be a boolean", 2)
+  end
+  if not VALID_LOG_LEVELS[merged.core.log_level] then
+    error(
+      "specio.setup: core.log_level must be one of trace, debug, info, warn, error",
+      2
+    )
+  end
+  if type(merged.core.request_timeout_ms) ~= "number" or merged.core.request_timeout_ms < 100 then
+    error("specio.setup: core.request_timeout_ms must be a number >= 100", 2)
+  end
+
+  -- UI validation
+  if not VALID_LAYOUTS[merged.ui.layout] then
+    error("specio.setup: ui.layout must be one of tab, split, vsplit, float", 2)
+  end
+  if type(merged.ui.icons) ~= "boolean" then
+    error("specio.setup: ui.icons must be a boolean", 2)
+  end
+  if type(merged.ui.show_help) ~= "boolean" then
+    error("specio.setup: ui.show_help must be a boolean", 2)
+  end
+  if type(merged.ui.show_status) ~= "boolean" then
+    error("specio.setup: ui.show_status must be a boolean", 2)
+  end
+
+  -- Table validation
+  if type(merged.table.min_column_width) ~= "number" or merged.table.min_column_width < 2 then
+    error("specio.setup: table.min_column_width must be a number >= 2", 2)
+  end
+  if
+    type(merged.table.max_column_width) ~= "number"
+    or merged.table.max_column_width < merged.table.min_column_width
+  then
+    error("specio.setup: table.max_column_width must be >= table.min_column_width", 2)
+  end
+  if type(merged.table.overscan) ~= "number" or merged.table.overscan < 0 then
+    error("specio.setup: table.overscan must be a non-negative number", 2)
+  end
+
+  -- Workbook validation
+  if not VALID_WORKBOOK_VIEWS[merged.workbook.initial_view] then
+    error("specio.setup: workbook.initial_view must be 'spreadsheet' or 'dataset'", 2)
+  end
+
+  -- Keymaps validation
+  if type(merged.keymaps.enabled) ~= "boolean" then
+    error("specio.setup: keymaps.enabled must be a boolean", 2)
+  end
+
+  return merged
+end
+
+---@param opts table|nil
+---@return table
+function M.setup(opts)
+  current = M.validate_and_merge(opts)
+  return current
+end
+
+---@return table
+function M.get()
+  return current
+end
+
+function M.reset()
+  current = vim.deepcopy(M.defaults)
+end
+
+return M

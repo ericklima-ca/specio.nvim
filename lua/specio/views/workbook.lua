@@ -1,0 +1,1519 @@
+local config = require("specio.config")
+local help_ui = require("specio.ui.help")
+local highlights = require("specio.ui.highlights")
+local inspector = require("specio.ui.inspector")
+local layout = require("specio.ui.layout")
+local protocol = require("specio.core.protocol")
+local text = require("specio.utils.text")
+
+local M = {}
+
+local NS = vim.api.nvim_create_namespace("specio_workbook_view")
+local PAGE_SIZE = 100
+local MAX_CACHED_PAGES = 20
+local COL_GAP = "  "
+
+local WorkbookView = {}
+WorkbookView.__index = WorkbookView
+
+---@param col integer 0-based Excel column index
+---@return string
+function M.col_letters(col)
+  local chars = {}
+  local c = col
+  while true do
+    local rem = c % 26
+    table.insert(chars, 1, string.char(65 + rem))
+    if c < 26 then
+      break
+    end
+    c = math.floor(c / 26) - 1
+  end
+  return table.concat(chars)
+end
+
+---@param ref string
+---@return integer|nil abs_row, integer|nil abs_col
+function M.parse_cell_ref(ref)
+  local cleaned = vim.trim(ref or ""):gsub("%$", "")
+  local col_str, row_str = cleaned:match("^([A-Za-z]+)(%d+)$")
+  if not col_str or not row_str then
+    return nil, nil
+  end
+  local col = 0
+  for i = 1, #col_str do
+    col = col * 26 + (string.byte(col_str:upper(), i) - 64)
+  end
+  local row = tonumber(row_str)
+  if not row or row < 1 then
+    return nil, nil
+  end
+  return row - 1, col - 1
+end
+
+---@param session table
+---@return table
+function M.new(session)
+  return setmetatable({
+    session = session,
+    -- Relative 0-based offsets inside active worksheet's used bounding box
+    cursor_rel_row = 0,
+    cursor_rel_col = 0,
+    row_offset = 0,
+    col_offset = 0,
+    -- Column width overrides keyed by abs_col
+    col_widths = {},
+    -- Selection in relative coords: nil or { anchor_row, anchor_col }
+    selection = nil,
+    -- Search state
+    last_search_input = "",
+    search_query = nil,
+    search_matches = {},
+    search_match_map = {}, -- ["abs_row:abs_col"] = idx
+    search_total = 0,
+    search_truncated = false,
+    current_match_idx = nil,
+    -- Bounded LRU page cache for active worksheet
+    page_cache = {},
+    page_order = {},
+    in_flight_pages = {},
+    columns = {}, -- WorkbookColumnDto[] from viewport
+    loading_message = nil,
+    error_message = nil,
+  }, WorkbookView)
+end
+
+---@return table|nil active SheetSummary
+function WorkbookView:active_sheet_summary()
+  local meta = self.session.workbook_meta
+  if not meta or not meta.sheets then
+    return nil
+  end
+  return meta.sheets[(meta.active_sheet_index or 0) + 1]
+end
+
+function WorkbookView:invalidate_cache()
+  self.page_cache = {}
+  self.page_order = {}
+  self.in_flight_pages = {}
+  self.columns = {}
+end
+
+function WorkbookView:reset_for_sheet_change()
+  self.cursor_rel_row = 0
+  self.cursor_rel_col = 0
+  self.row_offset = 0
+  self.col_offset = 0
+  self.col_widths = {}
+  self.selection = nil
+  self:clear_search()
+  self:invalidate_cache()
+  self.error_message = nil
+end
+
+function WorkbookView:clear_search()
+  self.search_query = nil
+  self.search_matches = {}
+  self.search_match_map = {}
+  self.search_total = 0
+  self.search_truncated = false
+  self.current_match_idx = nil
+end
+
+---@return integer body_h, integer win_w, integer header_lines
+function WorkbookView:_metrics()
+  local cfg = config.get()
+  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  -- Title + (optional formula bar) + top sep + Excel col letters + header sep
+  local header_lines = (cfg.workbook.show_formula_bar and 5 or 4)
+  -- Footer: sep + sheet tab bar + optional status + optional help
+  local footer_lines = 2 + (cfg.ui.show_status and 1 or 0) + (cfg.ui.show_help and 1 or 0)
+  local body_h = math.max(1, win_h - header_lines - footer_lines)
+  return body_h, win_w, header_lines
+end
+
+---@return integer
+function WorkbookView:row_count()
+  local s = self:active_sheet_summary()
+  return (s and not s.is_empty and s.row_count) or 0
+end
+
+---@return integer
+function WorkbookView:col_count()
+  local s = self:active_sheet_summary()
+  return (s and not s.is_empty and s.col_count) or 0
+end
+
+---@return integer abs_row, integer abs_col
+function WorkbookView:current_abs_coords()
+  local s = self:active_sheet_summary()
+  local sr = (s and s.start_row) or 0
+  local sc = (s and s.start_col) or 0
+  return sr + self.cursor_rel_row, sc + self.cursor_rel_col
+end
+
+---@return integer gutter width for original Excel row numbers
+function WorkbookView:_row_gutter_width()
+  local s = self:active_sheet_summary()
+  local max_excel_row = (s and not s.is_empty) and (s.end_row + 1) or 1
+  return math.max(4, #tostring(max_excel_row)) + #COL_GAP
+end
+
+---@param abs_col integer
+---@return integer
+function WorkbookView:_col_width(abs_col, suggested)
+  local cfg = config.get()
+  if self.col_widths[abs_col] then
+    return self.col_widths[abs_col]
+  end
+  local w = suggested or 10
+  return math.max(cfg.table.min_column_width, math.min(cfg.table.max_column_width, w))
+end
+
+function WorkbookView:clamp_cursor()
+  local rows = self:row_count()
+  local cols = self:col_count()
+  local body_h = self:_metrics()
+
+  if rows == 0 then
+    self.cursor_rel_row = 0
+    self.row_offset = 0
+  else
+    self.cursor_rel_row = math.max(0, math.min(rows - 1, self.cursor_rel_row))
+    if self.cursor_rel_row < self.row_offset then
+      self.row_offset = self.cursor_rel_row
+    elseif self.cursor_rel_row >= self.row_offset + body_h then
+      self.row_offset = self.cursor_rel_row - body_h + 1
+    end
+    self.row_offset = math.max(0, math.min(math.max(0, rows - body_h), self.row_offset))
+  end
+
+  if cols == 0 then
+    self.cursor_rel_col = 0
+    self.col_offset = 0
+  else
+    self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col))
+    if self.cursor_rel_col < self.col_offset then
+      self.col_offset = self.cursor_rel_col
+    end
+    self:_ensure_cursor_col_visible()
+  end
+end
+
+function WorkbookView:_ensure_cursor_col_visible()
+  local _, win_w = self:_metrics()
+  local avail = math.max(10, win_w - 2 - self:_row_gutter_width())
+  local s = self:active_sheet_summary()
+  local start_col = (s and s.start_col) or 0
+  local total_cols = self:col_count()
+
+  while self.col_offset < self.cursor_rel_col do
+    local used = 0
+    local fits = false
+    for c_rel = self.col_offset, total_cols - 1 do
+      local col_dto = self.columns[c_rel + 1]
+      local w = self:_col_width(start_col + c_rel, col_dto and col_dto.suggested_width or 10)
+      local need = (c_rel == self.col_offset) and w or (#COL_GAP + w)
+      if c_rel > self.col_offset and used + need > avail then
+        break
+      end
+      used = used + need
+      if c_rel == self.cursor_rel_col then
+        fits = true
+        break
+      end
+    end
+    if fits then
+      break
+    end
+    self.col_offset = self.col_offset + 1
+  end
+end
+
+function WorkbookView:_put_page(page_idx, viewport_data)
+  self.page_cache[page_idx] = viewport_data
+  if viewport_data.columns and #viewport_data.columns > #self.columns then
+    self.columns = viewport_data.columns
+  end
+  for i = #self.page_order, 1, -1 do
+    if self.page_order[i] == page_idx then
+      table.remove(self.page_order, i)
+      break
+    end
+  end
+  table.insert(self.page_order, page_idx)
+  while #self.page_order > MAX_CACHED_PAGES do
+    local oldest = table.remove(self.page_order, 1)
+    self.page_cache[oldest] = nil
+  end
+end
+
+function WorkbookView:_get_cached_row(rel_row)
+  local page_idx = math.floor(rel_row / PAGE_SIZE)
+  local page = self.page_cache[page_idx]
+  if not page then
+    return nil
+  end
+  return page.rows[(rel_row - page.row_offset) + 1]
+end
+
+function WorkbookView:_get_cached_cell(rel_row, rel_col)
+  local row = self:_get_cached_row(rel_row)
+  if not row or not row.cells then
+    return nil
+  end
+  return row.cells[rel_col + 1]
+end
+
+function WorkbookView:ensure_viewport_loaded()
+  local total = self:row_count()
+  if total == 0 then
+    self:render()
+    return
+  end
+
+  local cfg = config.get()
+  local body_h = self:_metrics()
+  local overscan = cfg.table.overscan or 20
+  local min_row = math.max(0, self.row_offset - overscan)
+  local max_row = math.min(total - 1, self.row_offset + body_h - 1 + overscan)
+
+  local first_page = math.floor(min_row / PAGE_SIZE)
+  local last_page = math.floor(max_row / PAGE_SIZE)
+
+  local expected_src_rev = self.session.source_revision
+  local expected_view_rev = self.session.view_revision
+  local col_limit = math.min(500, math.max(1, self:col_count()))
+
+  for page_idx = first_page, last_page do
+    if not self.page_cache[page_idx] and not self.in_flight_pages[page_idx] then
+      self.in_flight_pages[page_idx] = true
+      self.session.client:request("workbook.viewport", {
+        session_id = self.session.session_id,
+        row_offset = page_idx * PAGE_SIZE,
+        row_limit = PAGE_SIZE,
+        col_offset = 0,
+        col_limit = col_limit,
+        max_cell_chars = cfg.table.max_cell_chars,
+      }, function(err, res)
+        self.in_flight_pages[page_idx] = nil
+        if self.session.closed then
+          return
+        end
+        if err then
+          self.error_message = protocol.format_error(err)
+          self:render()
+          return
+        end
+        if
+          res.session_id ~= self.session.session_id
+          or res.source_revision ~= expected_src_rev
+          or res.view_revision ~= expected_view_rev
+        then
+          return
+        end
+        self.error_message = nil
+        self.session.stale = res.stale == true
+        self:_put_page(page_idx, res.viewport)
+        if self.session.active_view == "workbook" then
+          self:render()
+        end
+      end)
+    end
+  end
+end
+
+function WorkbookView:selection_bounds_rel()
+  if not self.selection then
+    return nil
+  end
+  return {
+    r1 = math.min(self.selection.anchor_row, self.cursor_rel_row),
+    r2 = math.max(self.selection.anchor_row, self.cursor_rel_row),
+    c1 = math.min(self.selection.anchor_col, self.cursor_rel_col),
+    c2 = math.max(self.selection.anchor_col, self.cursor_rel_col),
+  }
+end
+
+function WorkbookView:selection_bounds_abs()
+  local s = self:active_sheet_summary()
+  local sr = (s and s.start_row) or 0
+  local sc = (s and s.start_col) or 0
+  local sel = self:selection_bounds_rel()
+  if not sel then
+    return nil
+  end
+  return {
+    r1 = sr + sel.r1,
+    r2 = sr + sel.r2,
+    c1 = sc + sel.c1,
+    c2 = sc + sel.c2,
+  }
+end
+
+-- === Rendering ===
+
+function WorkbookView:render()
+  local ws = self.session.workspace
+  if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
+    return
+  end
+
+  local cfg = config.get()
+  local g = text.glyphs(cfg.ui.icons)
+  local body_h, win_w, header_lines = self:_metrics()
+  local rule = text.rule(g.rule, win_w)
+  local sheet = self:active_sheet_summary()
+  local wb_meta = self.session.workbook_meta or { sheets = {}, active_sheet_index = 0 }
+
+  local lines = {}
+  local marks = {}
+  local function add_mark(line_idx, s, e, hl, prio)
+    if e > s then
+      table.insert(marks, { line = line_idx, s = s, e = e, hl = hl, prio = prio or 100 })
+    end
+  end
+
+  -- Line 0: Title Bar
+  local left_title = " Specio / " .. (self.session.name or "Workbook")
+  local right_parts = {}
+  if self.session.stale then
+    table.insert(right_parts, g.stale)
+  end
+  if self.loading_message then
+    table.insert(right_parts, self.loading_message)
+  end
+  table.insert(right_parts, "WORKBOOK")
+  local right_badge = table.concat(right_parts, "  ") .. " "
+
+  local lw = vim.fn.strdisplaywidth(left_title)
+  local rw = vim.fn.strdisplaywidth(right_badge)
+  if lw + rw + 2 > win_w then
+    left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
+    lw = vim.fn.strdisplaywidth(left_title)
+  end
+  local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
+  local title_line = left_title .. title_gap .. right_badge
+  table.insert(lines, title_line)
+  add_mark(0, 0, #left_title, "SpecioTitle", 110)
+  add_mark(0, #title_line - #"WORKBOOK ", #title_line, "SpecioBadge", 120)
+
+  -- Optional Formula Bar (Line 1)
+  if cfg.workbook.show_formula_bar then
+    local abs_r, abs_c = self:current_abs_coords()
+    local ref = M.col_letters(abs_c) .. tostring(abs_r + 1)
+    local cur_cell_dto = self:_get_cached_cell(self.cursor_rel_row, self.cursor_rel_col)
+    local fb_line
+    local fb_idx = #lines
+
+    if sheet and sheet.is_empty then
+      fb_line = " Sheet is empty"
+      table.insert(lines, fb_line)
+      add_mark(fb_idx, 0, #fb_line, "SpecioStatus", 110)
+    elseif cur_cell_dto then
+      local kind = cur_cell_dto.cell and cur_cell_dto.cell.kind or "blank"
+      local disp = cur_cell_dto.cell and cur_cell_dto.cell.display or ""
+      local merge = (cur_cell_dto.merge and cur_cell_dto.merge ~= vim.NIL) and cur_cell_dto.merge or nil
+      local merge_tag = ""
+      if merge then
+        if merge.is_anchor then
+          merge_tag = string.format(" [merged %s]", merge.range_ref)
+        else
+          merge_tag = string.format(" [merged -> %s in %s]", merge.anchor_ref, merge.range_ref)
+        end
+      end
+      local prefix = string.format(" Cell: %s (%s)%s  ", ref, kind, merge_tag)
+      local rest, rest_hl
+      local max_rest = math.max(10, win_w - vim.fn.strdisplaywidth(prefix) - 1)
+      if cur_cell_dto.has_formula and cur_cell_dto.formula_preview then
+        local fx_str = "fx: " .. cur_cell_dto.formula_preview
+        local cached_str = kind ~= "blank" and ("  [cached: " .. disp .. "]") or "  [no cached value]"
+        local combined = text.truncate_display(fx_str .. cached_str, max_rest, g.ellipsis)
+        fb_line = prefix .. combined
+        table.insert(lines, fb_line)
+        add_mark(fb_idx, 1, 7 + #ref, "SpecioTitle", 115)
+        add_mark(fb_idx, 7 + #ref, #prefix, "SpecioStatus", 110)
+        local fx_end = math.min(#fb_line, #prefix + #fx_str)
+        add_mark(fb_idx, #prefix, fx_end, "SpecioFormula", 115)
+        if fx_end < #fb_line then
+          local val_hl = kind == "invalid" and "SpecioTypeInvalid" or "SpecioStatus"
+          add_mark(fb_idx, fx_end, #fb_line, val_hl, 115)
+        end
+      elseif merge and not merge.is_anchor then
+        local anchor_val = (merge.anchor_preview and merge.anchor_preview ~= vim.NIL) and merge.anchor_preview
+          or "(blank anchor)"
+        rest = text.truncate_display(anchor_val, max_rest, g.ellipsis)
+        fb_line = prefix .. rest
+        table.insert(lines, fb_line)
+        add_mark(fb_idx, 1, 7 + #ref, "SpecioTitle", 115)
+        add_mark(fb_idx, 7 + #ref, #prefix, "SpecioStatus", 110)
+        add_mark(fb_idx, #prefix, #fb_line, "SpecioTypeNull", 115)
+      else
+        if kind == "blank" then
+          rest = "(blank)"
+          rest_hl = "SpecioTypeNull"
+        elseif kind == "empty" then
+          rest = '""'
+          rest_hl = "SpecioTypeEmpty"
+        else
+          rest = disp
+          rest_hl = highlights.for_value(kind, disp)
+        end
+        rest = text.truncate_display(rest, max_rest, g.ellipsis)
+        fb_line = prefix .. rest
+        table.insert(lines, fb_line)
+        add_mark(fb_idx, 1, 7 + #ref, "SpecioTitle", 115)
+        add_mark(fb_idx, 7 + #ref, #prefix, "SpecioStatus", 110)
+        add_mark(fb_idx, #prefix, #fb_line, rest_hl, 115)
+      end
+    else
+      fb_line = string.format(" Cell: %s", ref)
+      table.insert(lines, fb_line)
+      add_mark(fb_idx, 1, #fb_line, "SpecioTitle", 115)
+    end
+  end
+
+  -- Top separator
+  table.insert(lines, rule)
+  add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
+
+  -- Compute visible Excel columns starting from `col_offset`
+  local total_cols = self:col_count()
+  local start_col = (sheet and sheet.start_col) or 0
+  local row_gutter_digits = math.max(4, #tostring((sheet and not sheet.is_empty) and (sheet.end_row + 1) or 1))
+  local avail_w = math.max(10, win_w - 2 - (row_gutter_digits + #COL_GAP))
+
+  local shown_cols = {}
+  local used_w = 0
+  for c_rel = self.col_offset, total_cols - 1 do
+    local abs_col = start_col + c_rel
+    local col_dto = self.columns[c_rel + 1]
+    local col_w = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
+    local gap_w = (#shown_cols == 0) and 0 or #COL_GAP
+    if #shown_cols > 0 and used_w + gap_w + col_w > avail_w then
+      break
+    end
+    local fitted_w = math.min(col_w, math.max(cfg.table.min_column_width, avail_w - used_w - gap_w))
+    table.insert(shown_cols, {
+      rel_col = c_rel,
+      abs_col = abs_col,
+      letters = M.col_letters(abs_col),
+      width = fitted_w,
+    })
+    used_w = used_w + gap_w + fitted_w
+  end
+
+  -- Frozen Excel column header line (TRUE column letters: A, B, C... or C, D, E...)
+  local hdr_parts = { " " }
+  local hdr_idx = #lines
+  local bpos = 1
+  local corner = string.rep(" ", row_gutter_digits)
+  table.insert(hdr_parts, corner)
+  bpos = bpos + #corner
+  table.insert(hdr_parts, COL_GAP)
+  bpos = bpos + #COL_GAP
+
+  for idx, col in ipairs(shown_cols) do
+    if idx > 1 then
+      table.insert(hdr_parts, COL_GAP)
+      bpos = bpos + #COL_GAP
+    end
+    local fitted = text.fit_cell(col.letters, col.width, "center", g.ellipsis, false)
+    table.insert(hdr_parts, fitted)
+    local hl = (col.rel_col == self.cursor_rel_col) and "SpecioHeaderActive" or "SpecioHeader"
+    add_mark(hdr_idx, bpos, bpos + #fitted, hl, 115)
+    bpos = bpos + #fitted
+  end
+  if #shown_cols > 0 and shown_cols[#shown_cols].rel_col < total_cols - 1 then
+    local ind = " " .. g.more_right
+    table.insert(hdr_parts, ind)
+    add_mark(hdr_idx, bpos, bpos + #ind, "SpecioStatus", 110)
+  end
+  table.insert(lines, table.concat(hdr_parts))
+
+  -- Header bottom separator
+  table.insert(lines, rule)
+  add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
+
+  -- Body rows (TRUE 1-based Excel row numbers + values)
+  local total_rows = self:row_count()
+  local sel = self:selection_bounds_rel()
+  local active_byte_col = 1
+
+  if self.error_message then
+    table.insert(lines, " Error: " .. self.error_message)
+    add_mark(#lines - 1, 0, #lines[#lines], "SpecioError", 130)
+    for _ = 2, body_h do
+      table.insert(lines, "")
+    end
+  elseif total_rows == 0 then
+    table.insert(lines, " (Worksheet is empty)")
+    add_mark(#lines - 1, 0, #lines[#lines], "SpecioStatus", 110)
+    for _ = 2, body_h do
+      table.insert(lines, "")
+    end
+  else
+    local start_row = (sheet and sheet.start_row) or 0
+    for i = 0, body_h - 1 do
+      local rel_row = self.row_offset + i
+      local lnum = #lines
+      if rel_row >= total_rows then
+        table.insert(lines, "")
+      else
+        local abs_row = start_row + rel_row
+        local excel_row = abs_row + 1
+        local row_dto = self:_get_cached_row(rel_row)
+        local is_active_row = (rel_row == self.cursor_rel_row)
+
+        local rparts = { " " }
+        local rbpos = 1
+        local num_str = text.fit_cell(tostring(excel_row), row_gutter_digits, "right", g.ellipsis, false)
+        table.insert(rparts, num_str)
+        add_mark(lnum, rbpos, rbpos + #num_str, "SpecioRowNumber", 105)
+        rbpos = rbpos + #num_str
+        table.insert(rparts, COL_GAP)
+        rbpos = rbpos + #COL_GAP
+
+        if not row_dto then
+          local load_s = "Loading rows..."
+          table.insert(rparts, load_s)
+          add_mark(lnum, rbpos, rbpos + #load_s, "SpecioLoading", 110)
+          table.insert(lines, table.concat(rparts))
+        else
+          for idx, col in ipairs(shown_cols) do
+            if idx > 1 then
+              table.insert(rparts, COL_GAP)
+              rbpos = rbpos + #COL_GAP
+            end
+
+            local wc = row_dto.cells and row_dto.cells[col.rel_col + 1]
+            local cell = wc and wc.cell or { kind = "blank", display = "", truncated = false }
+            local kind = cell.kind or "blank"
+            local has_formula = wc and wc.has_formula == true
+            local merge = (wc and wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
+            local disp = cell.display or ""
+            local hl_group = highlights.for_value(kind, disp)
+
+            if kind == "blank" and has_formula and wc.formula_preview then
+              -- Uncached formula cell: display formula clearly in SpecioFormula!
+              disp = wc.formula_preview
+              hl_group = "SpecioFormula"
+            elseif kind == "blank" and merge and not merge.is_anchor then
+              -- Covered secondary merged cell: render subtle directional continuation glyph
+              if merge.role == "horizontal" then
+                disp = g.merge_h
+              elseif merge.role == "vertical" then
+                disp = g.merge_v
+              else
+                disp = g.merge_in
+              end
+              hl_group = "SpecioTypeEmpty"
+            elseif kind == "empty" then
+              disp = g.empty
+            elseif kind == "blank" then
+              disp = ""
+            end
+
+            local align = (kind == "integer" or kind == "float") and "right" or "left"
+            local fitted, was_trunc = text.fit_cell(disp, col.width, align, g.ellipsis, cell.truncated)
+            local cstart = rbpos
+            local cend = rbpos + #fitted
+            table.insert(rparts, fitted)
+
+            local is_active_cell = is_active_row and (col.rel_col == self.cursor_rel_col)
+            if is_active_cell then
+              active_byte_col = cstart
+            end
+
+            local mkey = string.format("%d:%d", abs_row, col.abs_col)
+            local match_idx = self.search_match_map[mkey]
+            local in_sel = sel
+              and rel_row >= sel.r1
+              and rel_row <= sel.r2
+              and col.rel_col >= sel.c1
+              and col.rel_col <= sel.c2
+
+            add_mark(lnum, cstart, cend, hl_group, 110)
+            if was_trunc and #fitted >= #g.ellipsis then
+              add_mark(lnum, cend - #g.ellipsis, cend, "SpecioTruncated", 115)
+            end
+            if match_idx then
+              local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
+              add_mark(lnum, cstart, cend, mhl, 130)
+            end
+            if in_sel then
+              add_mark(lnum, cstart, cend, "SpecioSelection", 140)
+            end
+            if is_active_cell then
+              add_mark(lnum, cstart, cend, "SpecioCellActive", 150)
+            end
+
+            rbpos = cend
+          end
+
+          local full_line = table.concat(rparts)
+          table.insert(lines, full_line)
+          if is_active_row then
+            add_mark(lnum, 0, #full_line, "SpecioRowActive", 90)
+          end
+        end
+      end
+    end
+  end
+
+  -- Footer: separator + worksheet tab bar + status + hints
+  table.insert(lines, rule)
+  add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
+
+  -- Worksheet tab bar
+  local tab_parts = { " " }
+  local tab_idx = #lines
+  local tbpos = 1
+  for idx, s in ipairs(wb_meta.sheets or {}) do
+    if idx > 1 then
+      table.insert(tab_parts, "  ")
+      tbpos = tbpos + 2
+    end
+    local is_cur = (idx - 1) == (wb_meta.active_sheet_index or 0)
+    local label = is_cur and ("[ " .. s.name .. " ]") or (" " .. s.name .. " ")
+    table.insert(tab_parts, label)
+    add_mark(tab_idx, tbpos, tbpos + #label, is_cur and "SpecioSheetActive" or "SpecioSheetInactive", 115)
+    tbpos = tbpos + #label
+  end
+  table.insert(lines, table.concat(tab_parts))
+
+  if cfg.ui.show_status then
+    local abs_r, abs_c = self:current_abs_coords()
+    local cur_ref = M.col_letters(abs_c) .. tostring(abs_r + 1)
+    local sparts = {
+      string.format(
+        "Sheet %d/%d (%s)",
+        (wb_meta.active_sheet_index or 0) + 1,
+        #(wb_meta.sheets or {}),
+        (sheet and sheet.range_ref) or "(empty)"
+      ),
+      "Cell " .. cur_ref,
+    }
+    if sheet and (sheet.formula_count or 0) > 0 then
+      table.insert(sparts, string.format("%s formulas", text.format_int(sheet.formula_count)))
+    end
+    if sheet and (sheet.merged_count or 0) > 0 then
+      table.insert(sparts, string.format("%s merged", text.format_int(sheet.merged_count)))
+    end
+    local abs_sel = self:selection_bounds_abs()
+    if abs_sel then
+      table.insert(
+        sparts,
+        string.format(
+          "Sel %s:%s",
+          M.col_letters(abs_sel.c1) .. tostring(abs_sel.r1 + 1),
+          M.col_letters(abs_sel.c2) .. tostring(abs_sel.r2 + 1)
+        )
+      )
+    end
+    if self.search_query then
+      table.insert(
+        sparts,
+        string.format(
+          "Match %d/%d%s",
+          self.current_match_idx or 0,
+          self.search_total,
+          self.search_truncated and "+" or ""
+        )
+      )
+    end
+    table.insert(sparts, "Spreadsheet mode")
+    local sline = " " .. table.concat(sparts, g.sep)
+    table.insert(lines, sline)
+    add_mark(#lines - 1, 0, #sline, "SpecioStatus", 110)
+  end
+
+  if cfg.ui.show_help then
+    local hints = {
+      { "]s/[s", "Sheet" },
+      { "go", "Cell" },
+      { "Enter", "Inspect" },
+      { "d", "Dataset" },
+      { "/", "Search" },
+      { "v", "Select" },
+      { "y", "Copy" },
+      { "e", "Export" },
+      { "?", "Help" },
+    }
+    local hparts = { " " }
+    local hidx = #lines
+    local hbpos = 1
+    for idx, item in ipairs(hints) do
+      if idx > 1 then
+        table.insert(hparts, "  ")
+        hbpos = hbpos + 2
+      end
+      local k = item[1]
+      local d = " " .. item[2]
+      table.insert(hparts, k)
+      add_mark(hidx, hbpos, hbpos + #k, "SpecioHintKey", 110)
+      hbpos = hbpos + #k
+      table.insert(hparts, d)
+      add_mark(hidx, hbpos, hbpos + #d, "SpecioHintDesc", 110)
+      hbpos = hbpos + #d
+    end
+    table.insert(lines, table.concat(hparts))
+  end
+
+  vim.bo[ws.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(ws.buf, 0, -1, false, lines)
+  vim.bo[ws.buf].modifiable = false
+
+  vim.api.nvim_buf_clear_namespace(ws.buf, NS, 0, -1)
+  for _, m in ipairs(marks) do
+    pcall(vim.api.nvim_buf_set_extmark, ws.buf, NS, m.line, m.s, {
+      end_col = m.e,
+      hl_group = m.hl,
+      priority = m.prio,
+    })
+  end
+
+  if ws.win and vim.api.nvim_win_is_valid(ws.win) and total_rows > 0 then
+    local target_line = math.min(#lines, header_lines + (self.cursor_rel_row - self.row_offset) + 1)
+    local line_len = #(lines[target_line] or "")
+    local target_col = math.max(0, math.min(math.max(0, line_len - 1), active_byte_col))
+    layout.set_cursor_locked(ws.win, target_line, target_col)
+  end
+end
+
+-- === Navigation ===
+
+function WorkbookView:move_rows(delta)
+  local rows = self:row_count()
+  if rows == 0 then
+    return
+  end
+  self.cursor_rel_row = math.max(0, math.min(rows - 1, self.cursor_rel_row + delta))
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+end
+
+function WorkbookView:move_cols(delta)
+  local cols = self:col_count()
+  if cols == 0 then
+    return
+  end
+  self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col + delta))
+  self:clamp_cursor()
+  self:render()
+end
+
+function WorkbookView:scroll_page(factor)
+  local body_h = self:_metrics()
+  local mag = math.max(1, math.floor(body_h * math.abs(factor)))
+  self:move_rows(factor < 0 and -mag or mag)
+end
+
+function WorkbookView:scroll_cols_page(direction)
+  local total = self:col_count()
+  if total == 0 then
+    return
+  end
+  local _, win_w = self:_metrics()
+  local avail = math.max(10, win_w - 2 - self:_row_gutter_width())
+  local s = self:active_sheet_summary()
+  local start_col = (s and s.start_col) or 0
+
+  if direction > 0 then
+    local used = 0
+    local next_c = self.col_offset
+    for c = self.col_offset, total - 1 do
+      local col_dto = self.columns[c + 1]
+      local w = self:_col_width(start_col + c, col_dto and col_dto.suggested_width or 10)
+      local need = (c == self.col_offset) and w or (#COL_GAP + w)
+      if c > self.col_offset and used + need > avail then
+        next_c = c
+        break
+      end
+      used = used + need
+      next_c = c
+    end
+    if next_c <= self.cursor_rel_col then
+      next_c = math.min(total - 1, self.cursor_rel_col + 1)
+    end
+    self.cursor_rel_col = next_c
+    self.col_offset = math.min(next_c, self.col_offset + math.max(1, next_c - self.col_offset))
+  else
+    local used = 0
+    local prev_c = math.max(0, self.col_offset - 1)
+    for c = self.col_offset - 1, 0, -1 do
+      local col_dto = self.columns[c + 1]
+      local w = self:_col_width(start_col + c, col_dto and col_dto.suggested_width or 10)
+      local need = (c == self.col_offset - 1) and w or (#COL_GAP + w)
+      if c < self.col_offset - 1 and used + need > avail then
+        break
+      end
+      used = used + need
+      prev_c = c
+    end
+    self.col_offset = prev_c
+    self.cursor_rel_col = prev_c
+  end
+
+  self:clamp_cursor()
+  self:render()
+end
+
+---Jump directly to an Excel cell coordinate (`"D5"`) OR 1-based Excel row number (`5`).
+---@param target string|integer
+---@return boolean ok
+function WorkbookView:jump_to_ref(target)
+  local s = self:active_sheet_summary()
+  if not s or s.is_empty then
+    return false
+  end
+
+  local abs_r, abs_c
+  if type(target) == "number" then
+    abs_r = math.max(0, target - 1)
+    abs_c = s.start_col + self.cursor_rel_col
+  else
+    local trimmed = vim.trim(tostring(target))
+    local as_num = tonumber((trimmed:gsub(",", "")))
+    if as_num and as_num == math.floor(as_num) and as_num >= 1 then
+      abs_r = as_num - 1
+      abs_c = s.start_col + self.cursor_rel_col
+    else
+      abs_r, abs_c = M.parse_cell_ref(trimmed)
+    end
+  end
+
+  if abs_r == nil or abs_c == nil then
+    vim.notify("Specio: enter a valid Excel cell (e.g. D5) or row number", vim.log.levels.WARN)
+    return false
+  end
+
+  local clamped_r = math.max(s.start_row, math.min(s.end_row, abs_r))
+  local clamped_c = math.max(s.start_col, math.min(s.end_col, abs_c))
+  self.cursor_rel_row = clamped_r - s.start_row
+  self.cursor_rel_col = clamped_c - s.start_col
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+  return true
+end
+
+function WorkbookView:jump_to_row(zero_based_row)
+  return self:jump_to_ref(zero_based_row + 1)
+end
+
+function WorkbookView:prompt_goto_row()
+  local s = self:active_sheet_summary()
+  if not s or s.is_empty then
+    return
+  end
+  vim.ui.input({
+    prompt = string.format("Go to cell or row (range %s, e.g. D5 or 12): ", s.range_ref),
+  }, function(input)
+    if input and vim.trim(input) ~= "" then
+      self:jump_to_ref(input)
+    end
+  end)
+end
+
+function WorkbookView:resize_current_column(delta)
+  local _, abs_col = self:current_abs_coords()
+  local col_dto = self.columns[self.cursor_rel_col + 1]
+  local cur = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
+  local cfg = config.get()
+  self.col_widths[abs_col] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
+  self:clamp_cursor()
+  self:render()
+end
+
+-- === Worksheets ===
+
+function WorkbookView:select_sheet(sheet_index, cb)
+  local meta = self.session.workbook_meta
+  if not meta or not meta.sheets or #meta.sheets == 0 then
+    return
+  end
+  local clamped = math.max(0, math.min(#meta.sheets - 1, sheet_index))
+  if clamped == meta.active_sheet_index then
+    if cb then
+      cb(nil, meta)
+    end
+    return
+  end
+
+  self.loading_message = "Loading sheet..."
+  self:render()
+
+  self.session.client:request("workbook.select_sheet", {
+    session_id = self.session.session_id,
+    sheet_index = clamped,
+  }, function(err, snap)
+    self.loading_message = nil
+    if self.session.closed then
+      return
+    end
+    if err then
+      vim.notify("Specio sheet load failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+      self:render()
+      if cb then
+        cb(err, nil)
+      end
+      return
+    end
+    self.session.source_revision = snap.source_revision
+    self.session.view_revision = snap.view_revision
+    self.session.workbook_meta = snap.workbook_meta
+    self:reset_for_sheet_change()
+    self:render()
+    self:ensure_viewport_loaded()
+    if cb then
+      cb(nil, snap)
+    end
+  end)
+end
+
+function WorkbookView:step_sheet(delta)
+  local meta = self.session.workbook_meta
+  if not meta or not meta.sheets or #meta.sheets <= 1 then
+    return
+  end
+  local next_idx = ((meta.active_sheet_index or 0) + delta) % #meta.sheets
+  self:select_sheet(next_idx)
+end
+
+function WorkbookView:open_sheet_picker()
+  local meta = self.session.workbook_meta
+  if not meta or not meta.sheets then
+    return
+  end
+  vim.ui.select(meta.sheets, {
+    prompt = "Select Worksheet:",
+    format_item = function(s)
+      local mark = (s.index == meta.active_sheet_index) and "* " or "  "
+      local info = s.loaded and s.range_ref or "lazy"
+      return string.format("%s%d. %s (%s)", mark, s.index + 1, s.name, info)
+    end,
+  }, function(choice)
+    if choice then
+      self:select_sheet(choice.index)
+    end
+  end)
+end
+
+-- === Inspect, Select, Copy, Export, Dataset Mode, Search ===
+
+function WorkbookView:inspect_current(cb)
+  if self:row_count() == 0 then
+    return
+  end
+  local abs_r, abs_c = self:current_abs_coords()
+  self.session.client:request("workbook.inspect_cell", {
+    session_id = self.session.session_id,
+    abs_row = abs_r,
+    abs_col = abs_c,
+  }, function(err, res)
+    if self.session.closed then
+      return
+    end
+    if err then
+      vim.notify("Specio inspect failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+      if cb then
+        cb(err, nil)
+      end
+      return
+    end
+    inspector.open_workbook_cell(self.session, res.inspection)
+    if cb then
+      cb(nil, res.inspection)
+    end
+  end)
+end
+
+function WorkbookView:toggle_selection()
+  if self.selection then
+    self.selection = nil
+  else
+    self.selection = {
+      anchor_row = self.cursor_rel_row,
+      anchor_col = self.cursor_rel_col,
+    }
+  end
+  self:render()
+end
+
+function WorkbookView:yank_selection(cb)
+  if self:row_count() == 0 then
+    return
+  end
+  local abs_sel = self:selection_bounds_abs()
+  if abs_sel then
+    self.session.client:request("workbook.export", {
+      session_id = self.session.session_id,
+      format = "tsv",
+      start_row = abs_sel.r1,
+      start_col = abs_sel.c1,
+      end_row = abs_sel.r2,
+      end_col = abs_sel.c2,
+      include_header = false,
+      destination = nil,
+    }, function(err, res)
+      if err then
+        vim.notify("Specio copy failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+        if cb then
+          cb(err, nil)
+        end
+        return
+      end
+      local content = (res and res.content) or ""
+      vim.fn.setreg('"', content)
+      pcall(vim.fn.setreg, "+", content)
+      vim.notify(string.format("Specio: copied range (%d bytes)", #content), vim.log.levels.INFO)
+      if cb then
+        cb(nil, content)
+      end
+    end)
+  else
+    local abs_r, abs_c = self:current_abs_coords()
+    self.session.client:request("workbook.inspect_cell", {
+      session_id = self.session.session_id,
+      abs_row = abs_r,
+      abs_col = abs_c,
+    }, function(err, res)
+      if err then
+        vim.notify("Specio copy failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+        if cb then
+          cb(err, nil)
+        end
+        return
+      end
+      local val = (res and res.inspection and res.inspection.cell and res.inspection.cell.raw) or ""
+      vim.fn.setreg('"', val)
+      pcall(vim.fn.setreg, "+", val)
+      vim.notify(string.format("Specio: copied cell value (%d bytes)", #val), vim.log.levels.INFO)
+      if cb then
+        cb(nil, val)
+      end
+    end)
+  end
+end
+
+function WorkbookView:open_export_prompt()
+  local s = self:active_sheet_summary()
+  if not s or s.is_empty then
+    vim.notify("Specio: active worksheet is empty", vim.log.levels.WARN)
+    return
+  end
+  local abs_sel = self:selection_bounds_abs()
+  local bounds = abs_sel or { r1 = s.start_row, c1 = s.start_col, r2 = s.end_row, c2 = s.end_col }
+
+  vim.ui.select({
+    { id = "csv", label = "CSV (.csv)" },
+    { id = "tsv", label = "TSV (.tsv)" },
+    { id = "json", label = "JSON (.json)" },
+  }, {
+    prompt = string.format(
+      "Export %s format:",
+      abs_sel and "selected range" or ("sheet " .. s.range_ref)
+    ),
+    format_item = function(x) return x.label end,
+  }, function(fmt)
+    if not fmt then
+      return
+    end
+    vim.ui.select({
+      { id = "clipboard", label = "Copy to register / clipboard" },
+      { id = "file", label = "Write to a new file..." },
+    }, {
+      prompt = "Destination:",
+      format_item = function(x) return x.label end,
+    }, function(dest)
+      if not dest then
+        return
+      end
+      local function run(path)
+        self:export_range(fmt.id, bounds, fmt.id == "json", path)
+      end
+      if dest.id == "clipboard" then
+        run(nil)
+      else
+        vim.ui.input({ prompt = "Export file path: ", completion = "file" }, function(p)
+          if p and vim.trim(p) ~= "" then
+            run(vim.fn.expand(vim.trim(p)))
+          end
+        end)
+      end
+    end)
+  end)
+end
+
+function WorkbookView:export_range(format, bounds, include_header, destination, cb)
+  self.session.client:request("workbook.export", {
+    session_id = self.session.session_id,
+    format = format,
+    start_row = bounds.r1,
+    start_col = bounds.c1,
+    end_row = bounds.r2,
+    end_col = bounds.c2,
+    include_header = include_header == true,
+    destination = destination,
+  }, function(err, res)
+    if err then
+      vim.notify("Specio export failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+      if cb then
+        cb(err, nil)
+      end
+      return
+    end
+    if destination then
+      vim.notify(
+        string.format("Specio: exported %d row(s) to %s", res.row_count or 0, destination),
+        vim.log.levels.INFO
+      )
+    else
+      local content = res.content or ""
+      vim.fn.setreg('"', content)
+      pcall(vim.fn.setreg, "+", content)
+      vim.notify(
+        string.format("Specio: copied %s export (%d bytes)", format:upper(), #content),
+        vim.log.levels.INFO
+      )
+    end
+    if cb then
+      cb(nil, res)
+    end
+  end)
+end
+
+---Enter Dataset Mode by projecting a worksheet range into a filterable/sortable Table view.
+---@param opts table|nil { range_ref?, start_row?, start_col?, end_row?, end_col?, has_header? }
+---@param cb fun(err: table|nil, snap: table|nil)|nil
+function WorkbookView:project_dataset(opts, cb)
+  opts = opts or {}
+  self.loading_message = "Projecting dataset..."
+  self:render()
+
+  self.session.client:request("workbook.project_dataset", {
+    session_id = self.session.session_id,
+    range_ref = opts.range_ref,
+    start_row = opts.start_row,
+    start_col = opts.start_col,
+    end_row = opts.end_row,
+    end_col = opts.end_col,
+    has_header = opts.has_header,
+  }, function(err, snap)
+    self.loading_message = nil
+    if self.session.closed then
+      return
+    end
+    if err then
+      vim.notify("Specio Dataset Mode failed: " .. protocol.format_error(err), vim.log.levels.ERROR)
+      self:render()
+      if cb then
+        cb(err, nil)
+      end
+      return
+    end
+
+    self.session.source_revision = snap.source_revision
+    self.session.view_revision = snap.view_revision
+    self.session.available_views = snap.available_views or self.session.available_views
+    self.session.table_meta = snap.table_meta
+    self.session.active_filters = snap.active_filters or { combinator = "and", filters = {} }
+    self.session.active_sort = snap.active_sort or {}
+
+    if self.session.views.table then
+      self.session.views.table:reset_columns()
+      self.session.views.table:invalidate_cache()
+      self.session.views.table.cursor_row = 0
+      self.session.views.table.row_offset = 0
+    end
+
+    self.session:switch_view("table")
+    if cb then
+      cb(nil, snap)
+    end
+  end)
+end
+
+function WorkbookView:open_dataset_prompt()
+  local s = self:active_sheet_summary()
+  if not s or s.is_empty then
+    vim.notify("Specio: active worksheet is empty", vim.log.levels.WARN)
+    return
+  end
+
+  local abs_sel = self:selection_bounds_abs()
+  local default_range = abs_sel
+      and (M.col_letters(abs_sel.c1) .. tostring(abs_sel.r1 + 1) .. ":" .. M.col_letters(abs_sel.c2) .. tostring(abs_sel.r2 + 1))
+    or s.range_ref
+
+  vim.ui.input({
+    prompt = "Dataset range (e.g. A1:E20): ",
+    default = default_range,
+  }, function(range_input)
+    if not range_input or vim.trim(range_input) == "" then
+      return
+    end
+    vim.ui.select({
+      { id = "auto", label = "Auto-detect header row", val = nil },
+      { id = "yes", label = "First row is header", val = true },
+      { id = "no", label = "No header row (use A, B, C...)", val = false },
+    }, {
+      prompt = "Dataset headers:",
+      format_item = function(item) return item.label end,
+    }, function(hdr)
+      if not hdr then
+        return
+      end
+      self:project_dataset({
+        range_ref = vim.trim(range_input),
+        has_header = hdr.val,
+      })
+    end)
+  end)
+end
+
+-- === Search ===
+
+function M.parse_search_input(input)
+  local mode = "plain"
+  local case_sensitive = false
+  local include_formulas = true
+  local rest = input
+
+  while true do
+    if vim.startswith(rest, "re:") then
+      mode = "regex"
+      rest = rest:sub(4)
+    elseif vim.startswith(rest, "cs:") then
+      case_sensitive = true
+      rest = rest:sub(4)
+    elseif vim.startswith(rest, "nofx:") then
+      include_formulas = false
+      rest = rest:sub(6)
+    else
+      break
+    end
+  end
+  return {
+    query = rest,
+    mode = mode,
+    case_sensitive = case_sensitive,
+    include_formulas = include_formulas,
+  }
+end
+
+function WorkbookView:prompt_search()
+  vim.ui.input({
+    prompt = "Workbook Search (prefix re:, cs:, nofx:): ",
+    default = self.last_search_input or "",
+  }, function(input)
+    if input == nil then
+      return
+    end
+    self:run_search_input(input)
+  end)
+end
+
+function WorkbookView:run_search_input(input, cb)
+  self.last_search_input = input
+  if vim.trim(input) == "" then
+    self:clear_search()
+    self:render()
+    if cb then
+      cb(nil, nil)
+    end
+    return
+  end
+  local parsed = M.parse_search_input(input)
+  self:search(parsed, cb)
+end
+
+function WorkbookView:search(opts, cb)
+  self.loading_message = "Searching..."
+  self:render()
+
+  local expected_src_rev = self.session.source_revision
+  local expected_view_rev = self.session.view_revision
+
+  self.session.client:request("workbook.search", {
+    session_id = self.session.session_id,
+    query = opts.query,
+    mode = opts.mode or "plain",
+    case_sensitive = opts.case_sensitive == true,
+    include_formulas = opts.include_formulas ~= false,
+    max_matches = opts.max_matches or 5000,
+  }, function(err, res)
+    self.loading_message = nil
+    if self.session.closed then
+      return
+    end
+    if err then
+      vim.notify("Specio workbook search error: " .. protocol.format_error(err), vim.log.levels.ERROR)
+      self:render()
+      if cb then
+        cb(err, nil)
+      end
+      return
+    end
+    if res.source_revision ~= expected_src_rev or res.view_revision ~= expected_view_rev then
+      return
+    end
+
+    self.search_query = opts
+    self.search_matches = res.matches or {}
+    self.search_total = res.total_matches or #self.search_matches
+    self.search_truncated = res.truncated == true
+    self.search_match_map = {}
+    for idx, m in ipairs(self.search_matches) do
+      self.search_match_map[string.format("%d:%d", m.abs_row, m.abs_col)] = idx
+    end
+
+    if #self.search_matches > 0 then
+      self:jump_to_match(1)
+    else
+      self.current_match_idx = nil
+      vim.notify("Specio: no matches for '" .. opts.query .. "'", vim.log.levels.INFO)
+      self:render()
+    end
+
+    if cb then
+      cb(nil, res)
+    end
+  end)
+end
+
+function WorkbookView:jump_to_match(idx)
+  if #self.search_matches == 0 then
+    return
+  end
+  local wrapped = ((idx - 1) % #self.search_matches) + 1
+  self.current_match_idx = wrapped
+  local m = self.search_matches[wrapped]
+  local s = self:active_sheet_summary()
+  if s and not s.is_empty then
+    self.cursor_rel_row = math.max(0, m.abs_row - s.start_row)
+    self.cursor_rel_col = math.max(0, m.abs_col - s.start_col)
+    self:clamp_cursor()
+    self:render()
+    self:ensure_viewport_loaded()
+  end
+end
+
+function WorkbookView:next_match(step)
+  if #self.search_matches == 0 then
+    vim.notify("Specio: no active search matches", vim.log.levels.INFO)
+    return
+  end
+  self:jump_to_match((self.current_match_idx or 0) + step)
+end
+
+-- === Activation & Keymaps ===
+
+function WorkbookView:activate()
+  self:bind_keymaps()
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+end
+
+function WorkbookView:bind_keymaps()
+  local ws = self.session.workspace
+  if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
+    return
+  end
+  local cfg = config.get()
+  if not cfg.keymaps.enabled then
+    return
+  end
+
+  local buf = ws.buf
+  local km = cfg.keymaps
+  local function map(lhs, rhs, desc)
+    if type(lhs) == "string" and lhs ~= "" then
+      vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
+    end
+  end
+
+  map("j", function() self:move_rows(math.max(1, vim.v.count)) end, "Specio Workbook: next row")
+  map("<Down>", function() self:move_rows(math.max(1, vim.v.count)) end, "Specio Workbook: next row")
+  map("k", function() self:move_rows(-math.max(1, vim.v.count)) end, "Specio Workbook: previous row")
+  map("<Up>", function() self:move_rows(-math.max(1, vim.v.count)) end, "Specio Workbook: previous row")
+  map("l", function() self:move_cols(math.max(1, vim.v.count)) end, "Specio Workbook: next column")
+  map("<Right>", function() self:move_cols(math.max(1, vim.v.count)) end, "Specio Workbook: next column")
+  map("<Tab>", function() self:move_cols(1) end, "Specio Workbook: next column")
+  map("h", function() self:move_cols(-math.max(1, vim.v.count)) end, "Specio Workbook: previous column")
+  map("<Left>", function() self:move_cols(-math.max(1, vim.v.count)) end, "Specio Workbook: previous column")
+  map("<S-Tab>", function() self:move_cols(-1) end, "Specio Workbook: previous column")
+  map("<S-Down>", function() self:scroll_page(1.0) end, "Specio Workbook: next page")
+  map("<PageDown>", function() self:scroll_page(1.0) end, "Specio Workbook: next page")
+  map("<S-Up>", function() self:scroll_page(-1.0) end, "Specio Workbook: previous page")
+  map("<PageUp>", function() self:scroll_page(-1.0) end, "Specio Workbook: previous page")
+  map("<S-Right>", function() self:scroll_cols_page(1) end, "Specio Workbook: next column page")
+  map("<S-Left>", function() self:scroll_cols_page(-1) end, "Specio Workbook: previous column page")
+  map("<C-d>", function() self:scroll_page(0.5) end, "Specio Workbook: half page down")
+  map("<C-u>", function() self:scroll_page(-0.5) end, "Specio Workbook: half page up")
+  map("gg", function()
+    if vim.v.count > 0 then
+      self:jump_to_ref(vim.v.count)
+    else
+      self.cursor_rel_row = 0
+      self:clamp_cursor()
+      self:render()
+      self:ensure_viewport_loaded()
+    end
+  end, "Specio Workbook: first row or [count]")
+  map("G", function()
+    if vim.v.count > 0 then
+      self:jump_to_ref(vim.v.count)
+    else
+      self.cursor_rel_row = math.max(0, self:row_count() - 1)
+      self:clamp_cursor()
+      self:render()
+      self:ensure_viewport_loaded()
+    end
+  end, "Specio Workbook: last row or [count]")
+  map("0", function()
+    self.cursor_rel_col = 0
+    self:clamp_cursor()
+    self:render()
+  end, "Specio Workbook: first column")
+  map("$", function()
+    self.cursor_rel_col = math.max(0, self:col_count() - 1)
+    self:clamp_cursor()
+    self:render()
+  end, "Specio Workbook: last column")
+  map(km.goto_row, function() self:prompt_goto_row() end, "Specio Workbook: jump to cell or row")
+
+  -- Worksheet switching
+  map("]s", function() self:step_sheet(1) end, "Specio Workbook: next worksheet")
+  map("[s", function() self:step_sheet(-1) end, "Specio Workbook: previous worksheet")
+  map("w", function() self:open_sheet_picker() end, "Specio Workbook: pick worksheet")
+
+  -- Actions
+  map(km.inspect, function() self:inspect_current() end, "Specio Workbook: inspect cell")
+  map("d", function() self:open_dataset_prompt() end, "Specio Workbook: enter Dataset mode")
+  map(km.search, function() self:prompt_search() end, "Specio Workbook: search")
+  map(km.next_match, function() self:next_match(1) end, "Specio Workbook: next match")
+  map(km.prev_match, function() self:next_match(-1) end, "Specio Workbook: previous match")
+  map(km.select, function() self:toggle_selection() end, "Specio Workbook: toggle range selection")
+  map("<Esc>", function()
+    if self.selection then
+      self.selection = nil
+      self:render()
+    elseif self.search_query then
+      self:clear_search()
+      self:render()
+    end
+  end, "Specio Workbook: clear selection/search")
+  map(km.yank, function() self:yank_selection() end, "Specio Workbook: copy cell or range")
+  map(km.export, function() self:open_export_prompt() end, "Specio Workbook: export range")
+  map(km.resize_wider, function() self:resize_current_column(4) end, "Specio Workbook: widen column")
+  map(km.resize_narrower, function() self:resize_current_column(-4) end, "Specio Workbook: narrow column")
+  map(km.refresh, function() self.session:refresh() end, "Specio Workbook: refresh")
+  map(km.help, function() help_ui.open("workbook") end, "Specio Workbook: help")
+  map(km.close, function() self.session:close() end, "Specio Workbook: close")
+end
+
+return M
