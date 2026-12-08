@@ -1,0 +1,185 @@
+*specio.txt*  Extensible data exploration and visualization workspace for Neovim
+
+==============================================================================
+CONTENTS                                                     *specio-contents*
+
+    1. Introduction ....................................... |specio-intro|
+    2. Quick Start ........................................ |specio-quickstart|
+    3. Commands ........................................... |specio-commands|
+    4. Keymaps ............................................ |specio-keymaps|
+    5. Configuration ...................................... |specio-config|
+    6. Public Lua API ..................................... |specio-api|
+    7. Health Check ....................................... |specio-health|
+    8. Highlight Groups ................................... |specio-highlights|
+
+==============================================================================
+1. INTRODUCTION                                                 *specio-intro*
+
+Specio.nvim ("See beyond raw data") is a local-first, read-only data
+exploration and visualization workspace for Neovim (>= 0.11).
+
+Heavy parsing, indexing, filtering, sorting, searching, and exports run
+asynchronously in the persistent Rust companion binary `specio-core` over
+MessagePack-RPC, while Neovim renders virtualized views natively with zero
+mandatory plugin dependencies.
+
+Currently implemented formats (Phases 0–4 — all MVP formats & views):
+- CSV (`.csv`) — Table and Raw views
+- TSV (`.tsv`) — Table and Raw views
+- JSON (`.json`) — Tree view, Table projection (arrays of objects), Raw view
+- JSON Lines (`.jsonl`, `.ndjson`) — Table view, per-record Tree view, Event
+  Stream view, Raw view
+- Excel Workbooks (`.xlsx`) — Workbook view (formulas, cached values, merged
+  cells, original offset coordinates) and Dataset Mode Table projection
+- Logs (`.log`) — Event Stream view (static + live follow, severity/text/regex
+  filters, multiline stack traces, rotation/truncation handling) and Raw view
+- Unsaved or unnamed Neovim buffers (delimited / JSON / JSONL auto-detected)
+
+==============================================================================
+2. QUICK START                                             *specio-quickstart*
+
+1. Build `specio-core` locally:
+>bash
+   cd core && cargo build --release
+<
+2. Verify setup:
+>vim
+   :checkhealth specio
+<
+3. Open any `.csv` or `.tsv` file in Neovim and run:
+>vim
+   :Specio
+<
+
+==============================================================================
+3. COMMANDS                                                  *specio-commands*
+
+                                                                     *:Specio*
+:Specio                     Inspect the current buffer or file.
+:Specio open [path]         Open a file (prompts if path is omitted).
+:Specio goto [n|ref]        Jump to row/line `n` or Excel cell (e.g. `D5`).
+:Specio table               Switch the active workspace to Table view.
+:Specio tree                Switch the active workspace to Tree view.
+:Specio workbook            Switch the active workspace to Workbook view.
+:Specio events              Switch the active workspace to Event Stream view.
+:Specio raw                 Switch the active workspace to Raw view.
+:Specio refresh             Re-read the active source from disk.
+:Specio close               Close the active workspace (or all workspaces).
+
+Planned commands (return clear status messages until implemented):
+:Specio profile             Column profiling (Phase 5).
+:Specio chart               Terminal-native charts (Phase 5).
+:Specio install             Download verified companion binary (Phase 6).
+:Specio update              Update companion binary (Phase 6).
+
+==============================================================================
+4. KEYMAPS                                                    *specio-keymaps*
+
+All keymaps are buffer-local and configurable via `setup({ keymaps = ... })`.
+
+Table View:
+  `h`, `j`, `k`, `l`        Navigate cells and scroll virtualized viewport
+  `gg`, `G`                 Jump to first / last row
+  `0`, `$`                  Jump to first / last visible column
+  `<C-d>`, `<C-u>`          Scroll half page down / up
+  `<CR>`                    Inspect selected cell (full value + metadata)
+  `/`                       Search (prefixes: `re:`, `cs:`, `col:`)
+  `n`, `N`                  Next / previous search match
+  `f` / `F`                 Open filter builder / clear all filters
+  `s` / `S`                 Open sort builder / reset sort order
+  `v` / `<Esc>`             Toggle range selection / clear selection & search
+  `y`                       Copy cell value or selected range
+  `e`                       Export selection or filtered rows (CSV/TSV/JSON)
+  `c`                       Column visibility and reordering
+  `>` / `<`                 Widen / narrow active column
+  `gd`                      Jump to original source file and line
+  `R`                       Switch to Raw view
+  `r`                       Refresh source from disk
+  `?`                       Contextual help popup
+  `q`                       Close workspace
+
+==============================================================================
+5. CONFIGURATION                                               *specio-config*
+
+No configuration is required. Call `require("specio").setup({...})` only to
+override defaults:
+>lua
+   require("specio").setup({
+     core = {
+       path = nil,
+       auto_install = false,
+       log_level = "warn",
+     },
+     ui = {
+       layout = "tab",      -- "tab" | "split" | "vsplit" | "float"
+       icons = true,
+       show_help = true,
+       show_status = true,
+       border = "rounded",
+     },
+     table = {
+       row_numbers = true,
+       freeze_header = true,
+       min_column_width = 6,
+       max_column_width = 40,
+       overscan = 20,
+     },
+   })
+<
+
+==============================================================================
+6. PUBLIC LUA API                                                 *specio-api*
+
+                                                               *specio.setup()*
+`require("specio").setup(opts)`
+  Validate and apply configuration options.
+
+                                                                *specio.open()*
+`require("specio").open(opts, cb)`
+  Open a file or buffer asynchronously in a Specio workspace.
+  `opts` supports: `path`, `bufnr`, `format`, `view`, `layout`, `delimiter`,
+  `has_header`.
+
+                                                             *specio.refresh()*
+`require("specio").refresh(session, cb)`
+  Refresh the active or specified session.
+
+                                                               *specio.close()*
+`require("specio").close(opts)`
+  Close the active session, a specific `opts.session`, or all (`opts.all = true`).
+
+                                                            *specio.sessions()*
+`require("specio").sessions()`
+  Return the list of active Specio sessions.
+
+==============================================================================
+7. HEALTH CHECK                                                *specio-health*
+
+Run `:checkhealth specio` to verify Neovim version, platform target,
+`specio-core` discovery, live handshake, protocol compatibility, and enabled
+format adapters.
+
+==============================================================================
+8. HIGHLIGHT GROUPS                                        *specio-highlights*
+
+Specio links all `Specio*` highlight groups to standard Neovim groups with
+`default = true` so your active light or dark colorscheme is respected:
+
+  `SpecioTitle`            `SpecioBadge`           `SpecioSeparator`
+  `SpecioKey`              `SpecioHeader`          `SpecioHeaderActive`
+  `SpecioTreeKey`          `SpecioInspectorLabel`  `SpecioHintKey`
+  `SpecioIndex`            `SpecioRowNumber`       `SpecioTreeIndex`
+  `SpecioTreeToggle`       `SpecioTreePath`        `SpecioRowActive`
+  `SpecioCellActive`       `SpecioSelection`       `SpecioMatch`
+  `SpecioMatchCurrent`     `SpecioTypeString`      `SpecioTypeNumber`
+  `SpecioTypeFloat`        `SpecioTypeBoolean`     `SpecioTypeDate`
+  `SpecioTypeNull`         `SpecioTypeEmpty`       `SpecioTypeMissing`
+  `SpecioTypeInvalid`      `SpecioTypeContainer`   `SpecioTruncated`
+  `SpecioStatus`           `SpecioHintDesc`        `SpecioWarning`
+  `SpecioStale`            `SpecioTreeWarn`        `SpecioError`
+  `SpecioLoading`          `SpecioLiveBadge`       `SpecioEventMessage`
+  `SpecioLevelTrace`       `SpecioLevelDebug`      `SpecioLevelInfo`
+  `SpecioLevelWarn`        `SpecioLevelError`      `SpecioLevelFatal`
+  `SpecioLevelUnknown`
+
+vim:tw=78:ts=8:ft=help:norl:
