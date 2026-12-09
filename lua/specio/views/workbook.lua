@@ -222,6 +222,146 @@ function WorkbookView:_reveal_hidden()
   return config.get().workbook.reveal_hidden
 end
 
+---The source's hidden-row run holding `r`, as `{ first, last }`, whether or not hidden rows
+---are revealed. Binary search over the runs `workbook.sheet_layout` sent.
+---@param r integer
+---@return integer[]|nil
+function WorkbookView:_source_hidden_run(r)
+  local runs = self.sheet_layout and self.sheet_layout.hidden_rows
+  if type(runs) ~= "table" then
+    return nil
+  end
+  local lo, hi = 1, #runs
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local run = runs[mid]
+    if r < run[1] then
+      hi = mid - 1
+    elseif r > run[2] then
+      lo = mid + 1
+    else
+      return run
+    end
+  end
+  return nil
+end
+
+---Whether row `r` is hidden in the source (runs, or the row's own flag once loaded).
+function WorkbookView:_row_hidden_in_source(r)
+  if self:_source_hidden_run(r) then
+    return true
+  end
+  local row = self.pages:row(r)
+  return row ~= nil and row.hidden == true
+end
+
+---Whether row `r` is hidden on screen: hidden in the source, in a source layout, and not
+---revealed (design §7.7).
+function WorkbookView:_row_hidden(r)
+  return self:_absolute() and not self:_reveal_hidden() and self:_row_hidden_in_source(r)
+end
+
+---Whether column `c` is hidden in the source (flagged, or zero wide).
+function WorkbookView:_col_hidden_in_source(c)
+  local lay = self.sheet_layout and self.sheet_layout.layout
+  local spec = lay and find_col_spec(lay.columns or {}, c)
+  return spec ~= nil and (spec.hidden == true or (tonumber(spec.width) or 1) <= 0)
+end
+
+---The next shown row from `r` in direction `step` (+1 or -1), skipping hidden runs whole,
+---or nil past the sheet's edge.
+function WorkbookView:_next_shown_row(r, step)
+  local rows = self:row_count()
+  local hiding = self:_absolute() and not self:_reveal_hidden()
+  local nr = r + step
+  while nr >= 0 and nr < rows do
+    local run = hiding and self:_source_hidden_run(nr)
+    if run then
+      nr = (step > 0) and (run[2] + 1) or (run[1] - 1)
+    elseif hiding and self:_row_hidden_in_source(nr) then
+      nr = nr + step
+    else
+      return nr
+    end
+  end
+  return nil
+end
+
+---`r` if it is shown, else the next shown row after it, else the one before.
+function WorkbookView:_shown_row(r)
+  if not self:_row_hidden(r) then
+    return r
+  end
+  return self:_next_shown_row(r, 1) or self:_next_shown_row(r, -1) or r
+end
+
+---Rows from `from` that hold `lines` shown rows, hidden runs skipped (at least `lines`).
+function WorkbookView:_rows_spanning(from, lines)
+  local rows = self:row_count()
+  local r, n = from, 0
+  local hiding = self:_absolute() and not self:_reveal_hidden()
+  while n < lines and r < rows do
+    local run = hiding and self:_source_hidden_run(r)
+    if run then
+      r = run[2] + 1
+    else
+      n = n + 1
+      r = r + 1
+    end
+  end
+  return math.max(lines, r - from)
+end
+
+---Rows and columns hidden in the source inside absolute bounds `b`.
+---@return integer rows, integer cols
+function WorkbookView:_hidden_in(b)
+  if not self:_absolute() then
+    return 0, 0
+  end
+  local rows = 0
+  for _, run in ipairs((self.sheet_layout and self.sheet_layout.hidden_rows) or {}) do
+    local lo, hi = math.max(run[1], b.r1), math.min(run[2], b.r2)
+    if hi >= lo then
+      rows = rows + (hi - lo + 1)
+    end
+  end
+  local cols = 0
+  for c = b.c1, math.min(b.c2, b.c1 + MAX_EXCEL_COLS - 1) do
+    if self:_col_hidden_in_source(c) then
+      cols = cols + 1
+    end
+  end
+  return rows, cols
+end
+
+---Show or hide the source's hidden rows and columns (a viewer override, design §7.7).
+---@param reveal? boolean default: the opposite of now
+function WorkbookView:toggle_reveal_hidden(reveal)
+  if reveal == nil then
+    reveal = not self:_reveal_hidden()
+  end
+  self.reveal_hidden_override = reveal
+  self:_invalidate_heights()
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+end
+
+---Reveal hidden rows and columns when `abs_r`, `abs_c` is in one, so a jump lands where asked.
+function WorkbookView:_reveal_for(abs_r, abs_c)
+  if not self:_absolute() or self:_reveal_hidden() then
+    return
+  end
+  if self:_row_hidden_in_source(abs_r) or self:_col_hidden_in_source(abs_c) then
+    self.reveal_hidden_override = true
+    self:_invalidate_heights()
+    vim.notify(
+      string.format("Specio: showing hidden rows and columns to reach %s%d", M.col_letters(abs_c), abs_r + 1),
+      vim.log.levels.INFO
+    )
+  end
+end
+
 ---Terminal cells of the sheet's default column (design §7.1).
 ---@return integer
 function WorkbookView:_default_col_cells()
@@ -413,6 +553,7 @@ end
 function WorkbookView:reset_for_sheet_change()
   self.freeze_suspended = nil
   self.freeze_override = nil
+  self.reveal_hidden_override = nil
   self.cursor_rel_row = 0
   self.cursor_rel_col = 0
   self.row_offset = 0
@@ -559,7 +700,9 @@ function WorkbookView:clamp_cursor()
     self:_clamp_frozen(fz, body_h, win_w)
     return
   end
-  if self:presentation() == "source" then
+  if self:_absolute() then
+    -- Rows differ in height and hidden rows take none; the cursor rests on a shown row.
+    self.cursor_rel_row = self:_shown_row(self.cursor_rel_row)
     self.cursor_rel_row, self.row_offset = axis.follow_variable(
       self:row_count(),
       self.cursor_rel_row,
@@ -567,6 +710,9 @@ function WorkbookView:clamp_cursor()
       body_h,
       function(r)
         return self:_row_lines(r)
+      end,
+      function(r)
+        return self:_next_shown_row(r, -1) or -1
       end
     )
   else
@@ -588,16 +734,19 @@ function WorkbookView:_clamp_frozen(fz, body_h, win_w)
   local band = self:_freeze_rows(body_h)
   local lo_r = band.rows_end
   self.cursor_rel_row = math.max(0, math.min(math.max(0, rows - 1), self.cursor_rel_row))
+  self.cursor_rel_row = self:_shown_row(self.cursor_rel_row)
   self.row_offset = math.max(lo_r, self.row_offset)
   if self.cursor_rel_row >= lo_r then
-    local source = self:presentation() == "source"
     self.cursor_rel_row, self.row_offset = axis.follow_variable(
       math.max(rows, lo_r + 1),
       self.cursor_rel_row,
       self.row_offset,
       math.max(1, body_h - band.lines),
       function(r)
-        return source and self:_row_lines(r) or 1
+        return self:_row_lines(r)
+      end,
+      function(r)
+        return self:_next_shown_row(r, -1) or -1
       end
     )
     self.row_offset = math.max(lo_r, self.row_offset)
@@ -920,6 +1069,12 @@ end
 ---@param r integer absolute row
 ---@return integer
 function WorkbookView:_row_lines(r)
+  if not self:_absolute() then
+    return 1
+  end
+  if self:_row_hidden(r) then
+    return 0
+  end
   if self:presentation() ~= "source" then
     return 1
   end
@@ -1012,8 +1167,10 @@ function WorkbookView:ensure_viewport_loaded()
 
   local cfg = config.get()
   local body_h = self:_metrics()
+  -- Hidden rows take no lines, so the screen can reach past `body_h` rows.
+  local span_rows = self:_absolute() and self:_rows_spanning(self.row_offset, body_h) or body_h
   local first_row, last_row =
-    axis.overscan_range(total, self.row_offset, body_h, cfg.table.overscan or 20)
+    axis.overscan_range(total, self.row_offset, span_rows, cfg.table.overscan or 20)
   local src_rev = self.session.source_revision
   local view_rev = self.session.view_revision
 
@@ -1478,14 +1635,23 @@ function WorkbookView:render()
     end
     local abs_sel = self:selection_bounds_abs()
     if abs_sel then
-      table.insert(
-        sparts,
-        string.format(
-          "Sel %s:%s",
-          M.col_letters(abs_sel.c1) .. tostring(abs_sel.r1 + 1),
-          M.col_letters(abs_sel.c2) .. tostring(abs_sel.r2 + 1)
-        )
+      local sel_txt = string.format(
+        "Sel %s:%s",
+        M.col_letters(abs_sel.c1) .. tostring(abs_sel.r1 + 1),
+        M.col_letters(abs_sel.c2) .. tostring(abs_sel.r2 + 1)
       )
+      -- Copy and export take the whole rectangle, hidden cells included: say so.
+      local hr, hc = self:_hidden_in(abs_sel)
+      if hr > 0 then
+        sel_txt = sel_txt .. string.format(" · %d hidden row%s", hr, hr == 1 and "" or "s")
+      end
+      if hc > 0 then
+        sel_txt = sel_txt .. string.format(" · %d hidden column%s", hc, hc == 1 and "" or "s")
+      end
+      table.insert(sparts, sel_txt)
+    end
+    if self:_absolute() and self.reveal_hidden_override == true then
+      table.insert(sparts, "hidden cells shown")
     end
     if self.search_query then
       table.insert(
@@ -1866,6 +2032,13 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
     add_mark(#lines, #hdr, #hdr + #more, "SpecioStatus", 110)
     hdr = hdr .. more
   end
+  if lay and self:_reveal_hidden() then
+    for i, col in ipairs(cols) do
+      if hmarks[i] and col.index ~= abs_c and self:_col_hidden_in_source(col.index) then
+        hmarks[i].hl = "SpecioHidden" -- hidden in the source, shown on request
+      end
+    end
+  end
   local hdr_idx = #lines
   table.insert(lines, hdr)
   for _, m in ipairs(hmarks) do
@@ -1935,17 +2108,24 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
   local wrapping = mode == "source"
   -- Draw row `r` in at most `room` lines; returns the lines used.
+  local revealing = self:_reveal_hidden()
   local function emit_row(r, room)
     local lnum = #lines
     if r >= MAX_EXCEL_ROWS then
       table.insert(lines, "")
       return 1
     end
+    if self:_row_hidden(r) then
+      return 0
+    end
     do
       local is_active_row = r == self.cursor_rel_row
       local number = text.fit_cell(tostring(r + 1), digits, "right", g.ellipsis, false)
       local gutter = " " .. number .. " "
       local gutter_hl = is_active_row and "SpecioRowHeaderActive" or "SpecioRowNumber"
+      if revealing and not is_active_row and self:_row_hidden_in_source(r) then
+        gutter_hl = "SpecioHidden" -- hidden in the source, shown on request
+      end
       local row_dto = (r >= total_rows) and padding_row or self:_get_cached_row(r)
       local used = 1
       if row_dto == padding_row and padding_cache and not is_active_row then
@@ -2114,9 +2294,15 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
     add_mark(#lines - 1, 0, #lines[#lines], "SpecioFrozenEdge", 107)
   end
   local r = self.row_offset
+  local hiding = not revealing
   while lines_left > 0 do
-    lines_left = lines_left - emit_row(r, lines_left)
-    r = r + 1
+    local run = hiding and self:_source_hidden_run(r)
+    if run then
+      r = run[2] + 1 -- a hidden run is skipped whole
+    else
+      lines_left = lines_left - emit_row(r, lines_left)
+      r = r + 1
+    end
   end
   local reduced = (band and band.reduced) or (fcols and fcols.reduced)
   self._freeze_note = (reduced and "frozen pane reduced (window too small)")
@@ -2134,7 +2320,21 @@ function WorkbookView:move_rows(delta)
   if rows == 0 then
     return
   end
-  self.cursor_rel_row = math.max(0, math.min(rows - 1, self.cursor_rel_row + delta))
+  if self:_absolute() then
+    -- Step over hidden rows, a whole run at a time.
+    local r = self:_shown_row(self.cursor_rel_row)
+    local step = delta > 0 and 1 or -1
+    for _ = 1, math.abs(delta) do
+      local nr = self:_next_shown_row(r, step)
+      if not nr then
+        break
+      end
+      r = nr
+    end
+    self.cursor_rel_row = r
+  else
+    self.cursor_rel_row = math.max(0, math.min(rows - 1, self.cursor_rel_row + delta))
+  end
   self:clamp_cursor()
   self:render()
   self:ensure_viewport_loaded()
@@ -2216,6 +2416,7 @@ function WorkbookView:jump_to_ref(target)
   local clamped_c = math.max(origin_c, math.min(last_c, abs_c))
   self.cursor_rel_row = clamped_r - origin_r
   self.cursor_rel_col = clamped_c - origin_c
+  self:_reveal_for(clamped_r, clamped_c)
   self:clamp_cursor()
   self:render()
   self:ensure_viewport_loaded()
@@ -2730,6 +2931,8 @@ function WorkbookView:jump_to_match(idx)
     local origin_r, origin_c = self:_origin()
     self.cursor_rel_row = math.max(0, m.abs_row - origin_r)
     self.cursor_rel_col = math.max(0, m.abs_col - origin_c)
+    -- A match in a hidden cell is still a match: show hidden cells to reach it.
+    self:_reveal_for(m.abs_row, m.abs_col)
     self:clamp_cursor()
     self:render()
     self:ensure_viewport_loaded()

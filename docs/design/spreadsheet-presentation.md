@@ -611,6 +611,19 @@ skips numbers. Navigation skips them. A viewer override, `reveal_hidden`, shows 
 - Search reports matches in hidden cells. Jumping to one enables `reveal_hidden` for that axis,
   with a notice.
 
+*As built (C3):*
+
+- Rows hidden in the source come from the `hidden_rows` runs of `workbook.sheet_layout`, plus
+  each loaded row's own flag (for runs past the list's cap). Navigation, scrolling, rendering
+  and loading skip a hidden run whole, so a sheet with 100,000 hidden rows costs one binary
+  search per step, not 100,000.
+- `compact` view hides them too; `semantic` view never did and still does not.
+- Revealing applies to rows and columns together, not per axis: one override, `zh` (C4), and
+  per sheet. Revealed rows and column letters are marked `SpecioHidden`, and the status line
+  says `hidden cells shown`.
+- A selection's status names the hidden rows and columns it includes; copy and export take the
+  whole rectangle.
+
 ### 7.8 Styles and highlight composition
 
 Layers, from lowest to highest extmark priority:
@@ -954,7 +967,7 @@ Gate: render budgets.
 - **C1.** Pane parsing semantics, four-region composition, pinned pages, and narrow degradation.
   *Done* (§7.6, as built).
 - **C2.** Merged-region layout. *Done* (§7.5, as built).
-- **C3.** Hidden rows and columns, and reveal.
+- **C3.** Hidden rows and columns, and reveal. *Done* (§7.7, as built).
 - **C4.** Viewer overrides, commands, keymaps, and `reset-view`.
 - **C5.** Navigation, selection, copy and export across panes and hidden dimensions.
 

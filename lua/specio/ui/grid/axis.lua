@@ -99,15 +99,17 @@ end
 
 ---Keep `cursor` on screen when rows have different heights (in lines): scroll down only as
 ---far as needed for the cursor row to fit below `offset`, and up to the cursor when it is
----above. A row taller than the screen is shown from its top. Only rows between `offset` and
----`cursor` are measured.
+---above. A row taller than the screen is shown from its top. Hidden rows have height 0;
+---`prev(r)`, when given, returns the shown row before `r` so hidden runs are skipped whole.
+---Work is bounded by the rows on one screen.
 ---@param count integer
 ---@param cursor integer
 ---@param offset integer
 ---@param span integer lines on screen
 ---@param height fun(row: integer): integer
+---@param prev? fun(row: integer): integer
 ---@return integer cursor, integer offset
-function M.follow_variable(count, cursor, offset, span, height)
+function M.follow_variable(count, cursor, offset, span, height, prev)
   if count <= 0 then
     return 0, 0
   end
@@ -116,19 +118,24 @@ function M.follow_variable(count, cursor, offset, span, height)
   if cursor < offset then
     return cursor, cursor
   end
-  if cursor - offset >= span then
-    -- Far below: at most `span` rows can be on screen, so start from there.
-    offset = cursor - span + 1
+  -- Walk up from the cursor while rows fit, stopping at the current offset: that is the
+  -- smallest offset >= the current one that still shows the cursor.
+  local used = height(cursor)
+  local o = cursor
+  while o > offset do
+    local p = prev and prev(o) or (o - 1)
+    if p < offset then
+      o = offset -- only hidden rows between: nothing more to fit
+      break
+    end
+    local h = height(p)
+    if used + h > span then
+      break
+    end
+    used = used + h
+    o = p
   end
-  local used = 0
-  for r = offset, cursor do
-    used = used + height(r)
-  end
-  while used > span and offset < cursor do
-    used = used - height(offset)
-    offset = offset + 1
-  end
-  return cursor, offset
+  return cursor, o
 end
 
 ---Move `cursor` by `delta` shown tracks, skipping hidden (size 0) ones. Stops at the last

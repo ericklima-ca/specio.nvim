@@ -731,6 +731,49 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("hides source-hidden rows and columns, keeping their coordinates", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Hidden")
+      local text = table.concat(buf_lines(sess), "\n")
+      h.assert.matches(text, "\n%s+A%s+C%s+E%s+F%s", "B and D are hidden; letters are kept")
+      local _, order = grid_rows(sess)
+      h.assert.eq({ order[1], order[2], order[3], order[4], order[5] }, { 1, 3, 4, 5, 8 }, "rows 2, 6, 7 hidden")
+
+      -- j and k step over hidden rows.
+      h.assert.truthy(wb:jump_to_ref("A5"))
+      settle(wb)
+      move(wb, 1, 0)
+      h.assert.eq({ wb:current_abs_coords() }, { 7, 0 }, "A5 -> A8")
+      move(wb, -1, 0)
+      h.assert.eq({ wb:current_abs_coords() }, { 4, 0 }, "A8 -> A5")
+      move(wb, 0, 1)
+      h.assert.eq({ wb:current_abs_coords() }, { 4, 2 }, "A -> C")
+
+      -- A selection over hidden cells says how many it includes.
+      wb.selection = { anchor_row = 0, anchor_col = 0 }
+      h.assert.truthy(wb:jump_to_ref("F20"))
+      settle(wb)
+      wb:render()
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "Sel A1:F20 · 3 hidden rows · 2 hidden columns")
+      wb.selection = nil
+
+      -- Jumping into a hidden cell shows hidden cells, with a notice; zh hides them again.
+      h.assert.truthy(wb:jump_to_ref("B7"))
+      settle(wb)
+      wb:render()
+      h.assert.eq({ wb:current_abs_coords() }, { 6, 1 }, "the cursor lands on B7 itself")
+      text = table.concat(buf_lines(sess), "\n")
+      h.assert.matches(text, "\n%s+A%s+B%s+C%s+D%s+E", "hidden columns shown")
+      h.assert.matches(text, "hidden cells shown")
+      -- D, row 2 and row 6; B and row 7 hold the cursor and keep their active highlight.
+      h.assert.eq(count_marks(sess, "^SpecioHidden$"), 3, "revealed headers and rows are marked")
+      wb:toggle_reveal_hidden(false)
+      settle(wb)
+      h.assert.falsy(table.concat(buf_lines(sess), "\n"):find("hidden cells shown", 1, true))
+      h.assert.truthy(wb.cursor_rel_row ~= 6, "the cursor left the hidden row")
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

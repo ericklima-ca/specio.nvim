@@ -261,4 +261,26 @@ h.describe("specio.ui.grid.axis", function()
     end)
     h.assert.truthy(calls <= 80, "measures about one screen of rows, not the sheet")
   end)
+
+  h.it("follow_variable skips hidden runs through prev, without walking them", function()
+    -- Rows 2..999998 hidden: rows 0, 1 and 999999 are all that show.
+    local function hidden(r)
+      return r >= 2 and r <= 999998
+    end
+    local calls = 0
+    local function hf(r)
+      calls = calls + 1
+      return hidden(r) and 0 or 1
+    end
+    local function prev(r)
+      local p = r - 1
+      if hidden(p) then
+        p = 1
+      end
+      return p
+    end
+    h.assert.eq({ axis.follow_variable(1000000, 999999, 0, 5, hf, prev) }, { 999999, 0 }, "all three fit")
+    h.assert.truthy(calls < 10)
+    h.assert.eq({ axis.follow_variable(1000000, 999999, 0, 2, hf, prev) }, { 999999, 1 })
+  end)
 end)
