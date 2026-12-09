@@ -805,7 +805,12 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 - **B2.** Source colors and font attributes, the highlight namespace, contrast policy, cterm
   mapping, and the cap.
 - **B3.** Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,
-  sections, `[Color]`, built-in date and time ids 14–22 and 45–47, `@`.
+  sections, `[Color]`, built-in date and time ids 14–22 and 45–47, `@`, quoted and escaped
+  literals (`"R$" #,##0.00`), and custom date and time codes built from `d`, `dd`, `m`, `mm`,
+  `mmm`, `yy`, `yyyy`, `h`, `hh`, `ss` and `AM/PM` (`dd/mm/yyyy`, `mmm/yy`). Excel names months
+  and days (`mmm`, `ddd`) in the viewer's system language when the code has no locale tag, so the
+  same file shows `ago/26` in Portuguese and `Aug/26` in English. Specio's choice (English only,
+  or a small locale table selected by an option or `[$-416]`-style tags) is open question Q8 (§15).
 - **B4.** Wrap, row heights, wrap hints, and the line map.
 - **B5.** Horizontal borders as underlines.
 - **B6.** Formula bar and Inspector presentation section.
@@ -847,7 +852,8 @@ Gate: render budgets.
 
 ## 15. Maintainer Decisions
 
-Decided on 2026-12-08: the recommendations below were accepted as written. Only Q4 is still open.
+Decided on 2026-12-08: the recommendations below were accepted as written. Q4 and Q8 are still
+open.
 
 1. **Grid origin in `source` mode: start at A1.** The initial scroll goes to the source
    `topLeftCell`, or to the used-range start when the sheet has none, as Excel does. Today's
@@ -866,3 +872,8 @@ Decided on 2026-12-08: the recommendations below were accepted as written. Only 
 6. **Hidden worksheets: listed, dimmed and marked `(hidden)`** in the tab bar, never removed.
 7. **F1 (columns beyond 500): ships now as a standalone fix**, on its own branch from `main`, ahead
    of A2.
+8. **Month and day names in custom date formats: open.** Excel uses the viewer's system
+   language for `mmm` and `ddd` when the code has no locale tag (`ago/26` in Portuguese, `Aug/26`
+   in English). Options: English only, as a documented difference; or a small built-in name
+   table chosen by an option, defaulting to the Neovim `v:lc_time` locale, with explicit
+   `[$-416]`-style tags taking precedence. Needed before B3.
