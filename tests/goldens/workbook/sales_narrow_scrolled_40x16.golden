@@ -10,7 +10,7 @@ editor 40x16  window 40x13
   8|    3  Electronics      84   249.5|
   9|    4  Accessories     210      89|
  10|───────────────────────────────────────|
- 11| [ Sales ]   Expenses    OffsetSummary    EmptyNotes |
+ 11| [ Sales ]   Expenses  ▶|
  12| Sheet 1/4 (A1:G10) · Cell B1 · 11 formulas · Spreadsheet mode|
  13| ]s/[s Sheet  go Cell  Enter Inspect  d Dataset  / Search  v Select  y Copy  e Export  ? Help|
 -- marks (line start-end group priority) --
@@ -46,8 +46,7 @@ editor 40x16  window 40x13
  10   0-117 SpecioSeparator p100
  11   1-10  SpecioSheetActive p115
  11  12-22  SpecioSheetInactive p115
- 11  24-39  SpecioSheetInactive p115
- 11  41-53  SpecioSheetInactive p115
+ 11  23-26  SpecioStatus p115
  12   0-65  SpecioStatus p110
  13   1-6   SpecioHintKey p110
  13   6-12  SpecioHintDesc p110

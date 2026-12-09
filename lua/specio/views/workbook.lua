@@ -1610,21 +1610,11 @@ function WorkbookView:render()
   add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
 
   -- Worksheet tab bar
-  local tab_parts = { " " }
-  local tab_idx = #lines
-  local tbpos = 1
-  for idx, s in ipairs(wb_meta.sheets or {}) do
-    if idx > 1 then
-      table.insert(tab_parts, "  ")
-      tbpos = tbpos + 2
-    end
-    local is_cur = (idx - 1) == (wb_meta.active_sheet_index or 0)
-    local label = is_cur and ("[ " .. s.name .. " ]") or (" " .. s.name .. " ")
-    table.insert(tab_parts, label)
-    add_mark(tab_idx, tbpos, tbpos + #label, is_cur and "SpecioSheetActive" or "SpecioSheetInactive", 115)
-    tbpos = tbpos + #label
+  local tab_line, tab_marks = M.tab_bar(wb_meta, win_w, g)
+  for _, m in ipairs(tab_marks) do
+    add_mark(#lines, m[1], m[2], m[3], 115)
   end
-  table.insert(lines, table.concat(tab_parts))
+  table.insert(lines, tab_line)
 
   if cfg.ui.show_status then
     local abs_r, abs_c = self:current_abs_coords()
@@ -2728,6 +2718,74 @@ function WorkbookView:step_sheet(delta)
   self:select_sheet(next_idx)
 end
 
+---The worksheet tab bar. Hidden sheets stay listed, dimmed and marked `(hidden)` (design §15,
+---Q6). When the tabs do not fit, the bar scrolls to keep the active one in view and shows the
+---`more_left` / `more_right` glyphs where tabs are cut off.
+---@param wb_meta table workbook metadata (`sheets`, `active_sheet_index`)
+---@param win_w integer
+---@param g table glyphs
+---@return string line, table marks { start_byte, end_byte, group }[]
+function M.tab_bar(wb_meta, win_w, g)
+  local tabs = {}
+  local active = 1
+  for idx, s in ipairs(wb_meta.sheets or {}) do
+    local is_cur = (idx - 1) == (wb_meta.active_sheet_index or 0)
+    local hidden = s.visibility == "hidden" or s.visibility == "very_hidden"
+    local name = hidden and (s.name .. " (hidden)") or s.name
+    local label = is_cur and ("[ " .. name .. " ]") or (" " .. name .. " ")
+    tabs[#tabs + 1] = {
+      label = label,
+      w = vim.fn.strdisplaywidth(label),
+      hl = is_cur and "SpecioSheetActive" or (hidden and "SpecioSheetHidden" or "SpecioSheetInactive"),
+    }
+    if is_cur then
+      active = idx
+    end
+  end
+  local function span(a, b) -- display width of tabs a..b with their gaps
+    local w = 0
+    for i = a, b do
+      w = w + tabs[i].w + (i > a and 2 or 0)
+    end
+    return w
+  end
+  local first, last = 1, #tabs
+  if #tabs > 0 and 1 + span(1, #tabs) > win_w then
+    -- Leading space and a marker (glyph + space) on each cut side.
+    local lw, rw = vim.fn.strdisplaywidth(g.more_left) + 1, vim.fn.strdisplaywidth(g.more_right) + 1
+    local function fits(a, b)
+      return 1 + (a > 1 and lw or 0) + span(a, b) + (b < #tabs and rw or 0) <= win_w
+    end
+    first, last = active, active
+    while first > 1 and fits(first - 1, last) do
+      first = first - 1
+    end
+    while last < #tabs and fits(first, last + 1) do
+      last = last + 1
+    end
+  end
+  local parts, marks, pos = { " " }, {}, 1
+  if first > 1 then
+    parts[#parts + 1] = g.more_left .. " "
+    marks[#marks + 1] = { pos, pos + #g.more_left, "SpecioStatus" }
+    pos = pos + #g.more_left + 1
+  end
+  for i = first, last do
+    if i > first then
+      parts[#parts + 1] = "  "
+      pos = pos + 2
+    end
+    parts[#parts + 1] = tabs[i].label
+    marks[#marks + 1] = { pos, pos + #tabs[i].label, tabs[i].hl }
+    pos = pos + #tabs[i].label
+  end
+  if last < #tabs then
+    parts[#parts + 1] = " " .. g.more_right
+    marks[#marks + 1] = { pos + 1, pos + 1 + #g.more_right, "SpecioStatus" }
+  end
+  return table.concat(parts), marks
+end
+
 function WorkbookView:open_sheet_picker()
   local meta = self.session.workbook_meta
   if not meta or not meta.sheets then
@@ -2738,6 +2796,9 @@ function WorkbookView:open_sheet_picker()
     format_item = function(s)
       local mark = (s.index == meta.active_sheet_index) and "* " or "  "
       local info = s.loaded and s.range_ref or "lazy"
+      if s.visibility == "hidden" or s.visibility == "very_hidden" then
+        info = info .. ", hidden"
+      end
       return string.format("%s%d. %s (%s)", mark, s.index + 1, s.name, info)
     end,
   }, function(choice)

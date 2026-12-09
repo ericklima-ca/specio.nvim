@@ -34,4 +34,50 @@ h.describe("specio.ui.highlights standardization", function()
     local hdr_hl = vim.api.nvim_get_hl(0, { name = "SpecioHeader", link = true })
     h.assert.eq(hdr_hl.link, "SpecioKey")
   end)
+
+  h.it("keeps meaningful groups visible when a colorscheme clears their targets", function()
+    local function link_of(name)
+      return vim.api.nvim_get_hl(0, { name = name, link = true }).link
+    end
+    local saved = {}
+    for _, g in ipairs({ "Title", "CursorLineNr", "Identifier", "Statement", "Function", "Special" }) do
+      saved[g] = vim.api.nvim_get_hl(0, { name = g, link = true })
+    end
+    local specio_groups = { "SpecioTitle", "SpecioHeaderActive", "SpecioKey", "SpecioFormula" }
+    local function reapply()
+      for _, g in ipairs(specio_groups) do
+        vim.cmd("highlight clear " .. g) -- as `:colorscheme` leaves them
+      end
+      highlights.apply()
+    end
+    local ok, err = pcall(function()
+      reapply()
+      h.assert.eq(link_of("SpecioHeaderActive"), "Title", "Title when the colorscheme defines it")
+
+      -- `quiet` and `sorbet` clear Title; `lunaperche` clears Identifier and Function.
+      vim.api.nvim_set_hl(0, "Title", {})
+      vim.api.nvim_set_hl(0, "Identifier", {})
+      vim.api.nvim_set_hl(0, "Function", {})
+      vim.api.nvim_set_hl(0, "CursorLineNr", { bold = true })
+      vim.api.nvim_set_hl(0, "Statement", { bold = true })
+      vim.api.nvim_set_hl(0, "Special", { fg = "#00AAAA" })
+      reapply()
+      h.assert.eq(link_of("SpecioHeaderActive"), "CursorLineNr")
+      h.assert.eq(link_of("SpecioKey"), "Statement")
+      h.assert.eq(link_of("SpecioFormula"), "Special")
+      h.assert.eq(vim.api.nvim_get_hl(0, { name = "SpecioTitle" }).bold, true, "plain bold as last resort")
+
+      -- A user's own definition wins.
+      vim.api.nvim_set_hl(0, "SpecioKey", { fg = "#123456" })
+      highlights.apply()
+      h.assert.eq(vim.api.nvim_get_hl(0, { name = "SpecioKey" }).fg, 0x123456)
+    end)
+    for g, hl in pairs(saved) do
+      vim.api.nvim_set_hl(0, g, hl)
+    end
+    reapply()
+    if not ok then
+      error(err, 0)
+    end
+  end)
 end)

@@ -87,7 +87,7 @@ are interleaved with this shared logic.
 | F3 | Each page carries every column (up to 500). A 100-row page of a 200-column sheet is 1.5 MiB of MessagePack and takes 39–46 ms. | Payload grows with sheet width, not visible width. |
 | F4 | Loading a 1,000,020-cell sheet raises `specio-core` RSS from 4.6 MiB to 609 MiB. This includes allocator-retained transient memory from calamine's dense ranges. Loaded sheets are never evicted. | Pre-existing; constrains how much per-cell metadata can be added. |
 | F5 | ADR-006 §4 says frozen headers live in "non-scrolling fixed windows". Both views actually render headers into the single body buffer. | Documentation drift; ADR-009 corrects it. |
-| F6 | Hidden and very-hidden worksheets are listed and selectable like visible ones. | Related source-fidelity gap (§15, Q6). |
+| F6 | Hidden and very-hidden worksheets are listed and selectable like visible ones. | Related source-fidelity gap (§15, Q6). *Fixed in D3:* dimmed and marked `(hidden)`, still selectable. |
 | F7 | The preliminary review's observations hold. One addition: `ui/layout.lua` is the *workspace window* layout, unrelated to grid geometry. | Naming: the new grid modules live under `ui/grid/`. |
 
 ## 3. Baseline Measurements
@@ -1053,9 +1053,49 @@ Gate: render budgets.
 - **D1.** Table view on the shared grid. *Done* (§9, as built).
 - **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache. *Done*
   (§10.1): every budget met; loaded sheets bounded; 64-column windows.
-- **D3.** Manual verification across colorschemes and terminals.
+- **D3.** Manual verification across colorschemes and terminals. *Done headlessly*, see below;
+  a look in real terminal emulators remains part of G4.
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature
   list. ADR-009 is moved to Accepted only once its gates pass.
+
+### 13.1 D3 verification (headless)
+
+A headless sweep rendered every presentation sheet of `tests/fixtures/xlsx/presentation.xlsx`
+under 12 built-in colorschemes (`default` dark and light, `habamax`, `morning`, `quiet` dark and
+light, `shine`, `sorbet`, `zellner`, `retrobox`, `lunaperche`, `peachpuff`), with
+`termguicolors` on and off. It then rendered the freeze, merge, wrap, hidden and overflow
+sheets at 40×12, 60×16, 120×30 and 200×50 in `tab`, `split`, `vsplit` and `float` layouts, with
+icons on and off, moving the cursor, paging and returning.
+
+Checked and passing:
+
+- no render errors; the window is bound to the source-style namespace;
+- source font colors on the terminal background keep at least 3:1 contrast (lowest 3.03);
+  source fills keep the author's colors;
+- every generated group has a 256-color fallback when `termguicolors` is off;
+- the cursor stays on screen; grid and tab lines fit the window;
+- with icons off, no box-drawing, arrow or ellipsis glyphs appear.
+
+Fixed on the way:
+
+- `quiet` and `sorbet` clear `Title`, and `lunaperche` clears `Identifier` and `Function`, which
+  left the title, the active column header, keys and formulas without a highlight. Those
+  groups now fall back to the next group the colorscheme defines, else to bold or italic.
+- The worksheet tab bar ran off narrow windows and could hide the active tab. It now scrolls
+  to keep the active tab in view and shows `◀`/`▶` where tabs are cut off. Two 40×16 goldens
+  changed in that line only.
+- Hidden worksheets were listed like visible ones (F6). They are now dimmed and marked
+  `(hidden)` (§15, Q6).
+
+Observed, left as is:
+
+- In `shine`, `zellner` and `morning`, `PmenuSel` is black on yellow, so the active cell
+  differs from the background in hue rather than luminance (ratio 1.06–1.18). The terminal
+  cursor and the formula bar's cell reference mark it without color.
+- The status and hint lines are clipped on narrow windows, as before this work.
+
+A real-terminal look (font rendering of box drawing and underline styles, true-color support)
+is not something a headless sweep can judge. It stays with G4's checklist.
 
 ## 14. Risks
 
@@ -1094,6 +1134,7 @@ the same day. Only Q4 is still open.
 5. **Keymaps: accepted.** `=` autofits the column, `g=` autofits visible columns, `zf` / `zF`
    freeze and unfreeze, `zh` toggles hidden rows and columns, `zw` toggles wrap (§8.3).
 6. **Hidden worksheets: listed, dimmed and marked `(hidden)`** in the tab bar, never removed.
+   *As built (D3):* also marked in the sheet picker; the active tab keeps its own mark.
 7. **F1 (columns beyond 500): ships now as a standalone fix**, on its own branch from `main`, ahead
    of A2.
 8. **Month and day names in custom date formats: follow the locale.** Excel uses the viewer's

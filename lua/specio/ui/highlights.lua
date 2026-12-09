@@ -5,16 +5,13 @@ local M = {}
 -- (zero hardcoded colors) so light/dark colorschemes and user overrides work consistently.
 local DEFINITIONS = {
   -- Chrome & layout
-  SpecioTitle = { link = "Title", default = true },
   SpecioBadge = { link = "StatusLine", default = true },
   SpecioSeparator = { link = "WinSeparator", default = true },
   SpecioStatus = { link = "Comment", default = true },
   SpecioHintDesc = { link = "Comment", default = true },
 
   -- Standardized structural groups (keys, headers, indices, paths)
-  SpecioKey = { link = "Identifier", default = true },
   SpecioHeader = { link = "SpecioKey", default = true },
-  SpecioHeaderActive = { link = "Title", default = true },
   SpecioTreeKey = { link = "SpecioKey", default = true },
   SpecioInspectorLabel = { link = "SpecioKey", default = true },
   SpecioHintKey = { link = "SpecioKey", default = true },
@@ -25,7 +22,6 @@ local DEFINITIONS = {
 
   SpecioTreeToggle = { link = "Special", default = true },
   SpecioTreePath = { link = "Directory", default = true },
-  SpecioFormula = { link = "Function", default = true },
   SpecioSheetActive = { link = "PmenuSel", default = true },
   SpecioSheetInactive = { link = "Comment", default = true },
   SpecioSheetHidden = { link = "NonText", default = true },
@@ -81,9 +77,39 @@ local DEFINITIONS = {
   SpecioLevelUnknown = { link = "NonText", default = true },
 }
 
+-- Groups whose highlight is their meaning (a title, the active header, keys, formulas): the
+-- first target the colorscheme defines, else plain attributes. Minimal colorschemes clear some
+-- targets (`quiet` and `sorbet` clear `Title`, `lunaperche` `Identifier` and `Function`).
+local FALLBACKS = {
+  SpecioTitle = { "Title", { bold = true } },
+  SpecioHeaderActive = { "Title", "CursorLineNr", { bold = true, underline = true } },
+  SpecioKey = { "Identifier", "Statement", { bold = true } },
+  SpecioFormula = { "Function", "Special", { italic = true } },
+}
+
+---@param name string
+---@return boolean
+local function defined(name)
+  local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
+  return ok and type(hl) == "table" and next(hl) ~= nil
+end
+
 local initialized = false
 
 function M.apply()
+  for name, chain in pairs(FALLBACKS) do
+    local spec
+    for _, target in ipairs(chain) do
+      if type(target) == "table" then
+        spec = vim.tbl_extend("force", target, { default = true })
+        break
+      elseif defined(target) then
+        spec = { link = target, default = true }
+        break
+      end
+    end
+    vim.api.nvim_set_hl(0, name, spec)
+  end
   for name, opts in pairs(DEFINITIONS) do
     vim.api.nvim_set_hl(0, name, opts)
   end
