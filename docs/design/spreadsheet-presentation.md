@@ -555,6 +555,30 @@ region gets `SpecioCellActive`, and the formula bar names the real cell plus its
   unreachable in Excel. Specio keeps data reachable: jumping there suspends the freeze as a
   viewer override, with a notice, and `:Specio reset-view` restores it.
 
+*As built (C1):*
+
+- The sheet opens with the cursor on `pane@topLeftCell`, the first cell of the scrolling pane
+  (D5 on a sheet frozen at D5).
+- The frozen band is drawn first and the scrolling rows follow from `row_offset`, which never
+  goes above the band's end. The edge between them is an underline (`SpecioFrozenEdge`, the
+  `WinSeparator` color), so no line is spent on it. The column edge is `┃` (`|` in ASCII) in
+  `SpecioFrozenSeparator`, in the header too. A thick source border uses the same glyph; the
+  color and the header tell them apart.
+- On a small window, frozen rows or columns past the limits above join the scrolling part
+  instead of being cut off, so every cell stays reachable and none is drawn twice. The status
+  line says `frozen pane reduced (window too small)`. The source freeze is unchanged, and a
+  larger window restores the full band.
+- Moving into the band never scrolls the body; moving out of it scrolls the body back to the
+  cursor, as Excel does.
+- `compact` view keeps source freezes; only `semantic` view ignores them.
+- The status line says `split panes shown as one` for a split that is not a freeze, and
+  `freeze suspended` after a jump before the frozen origin.
+- Measured against B6 (medians of 5 alternating runs): sheets without a freeze are unchanged
+  (Small 0.325 → 0.323 ms per move, Merged 0.450 → 0.451 ms at 80x24). The benchmark's Data
+  and Wide sheets freeze their header row, which source view now draws on every screen: Data
+  0.102 → 0.159 ms and Wide 0.265 → 0.304 ms per move at 80x24, from one more styled row and
+  its marks.
+
 ### 7.7 Hidden rows and columns
 
 They are hidden by default and keep their coordinates, so headers skip letters and the gutter
@@ -907,6 +931,7 @@ Gate: render budgets.
 **Delivery C: frozen panes and advanced geometry**
 
 - **C1.** Pane parsing semantics, four-region composition, pinned pages, and narrow degradation.
+  *Done* (§7.6, as built).
 - **C2.** Merged-region layout.
 - **C3.** Hidden rows and columns, and reveal.
 - **C4.** Viewer overrides, commands, keymaps, and `reset-view`.

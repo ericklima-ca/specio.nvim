@@ -87,6 +87,13 @@ function M.apply()
   for name, opts in pairs(DEFINITIONS) do
     vim.api.nvim_set_hl(0, name, opts)
   end
+  -- The frozen-pane edge between rows is an underline in the window separator's color.
+  local ok, sep = pcall(vim.api.nvim_get_hl, 0, { name = "WinSeparator", link = false })
+  vim.api.nvim_set_hl(0, "SpecioFrozenEdge", {
+    underline = true,
+    sp = ok and sep and sep.fg or nil,
+    default = true,
+  })
 end
 
 function M.setup()

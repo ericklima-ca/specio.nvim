@@ -305,18 +305,114 @@ function WorkbookView:_load_layout()
   end)
 end
 
----Open the sheet where its author left it: the view's top-left cell (design §15, Q1).
+---Open the sheet where its author left it: the view's top-left cell (design §15, Q1), or with
+---frozen panes, the first cell of the scrolling pane (`pane@topLeftCell`).
 function WorkbookView:_apply_initial_scroll()
   local pane = self.sheet_layout and self.sheet_layout.layout and self.sheet_layout.layout.pane
   if not pane then
     return
   end
   local r, c = pane.origin_row or 0, pane.origin_col or 0
+  local fz = self:_freeze()
+  if fz then
+    r = math.max(fz.r1, pane.scroll_row or 0)
+    c = math.max(fz.c1, pane.scroll_col or 0)
+  end
   self.cursor_rel_row, self.cursor_rel_col = r, c
   self.row_offset, self.col_offset = r, c
 end
 
+---Frozen band of the sheet in source layouts (design §7.6): rows `r0`..`r1 - 1` and columns
+---`c0`..`c1 - 1` stay on screen. Nil without a freeze, in `semantic` view, or while suspended.
+---@return { r0: integer, r1: integer, c0: integer, c1: integer }|nil
+function WorkbookView:_freeze()
+  if not self:_absolute() or self.freeze_suspended then
+    return nil
+  end
+  local ov = self.freeze_override
+  if ov == false then
+    return nil
+  elseif type(ov) == "table" then
+    return ov
+  end
+  local pane = self.sheet_layout and self.sheet_layout.layout and self.sheet_layout.layout.pane
+  if not pane or pane.kind ~= "frozen" then
+    return nil
+  end
+  local fr, fc = tonumber(pane.frozen_rows) or 0, tonumber(pane.frozen_cols) or 0
+  if fr <= 0 and fc <= 0 then
+    return nil
+  end
+  local r0, c0 = pane.origin_row or 0, pane.origin_col or 0
+  return { r0 = r0, r1 = r0 + fr, c0 = c0, c1 = c0 + fc }
+end
+
+---Frozen columns as drawn. On a narrow window they may take at most
+---`W - max(12, ceil(0.4 W))` cells; the rest of the band then scrolls with the body.
+---@param win_w integer
+---@param full_axis? table the whole-width column axis
+---@return { tracks: table[], used: integer, cols_end: integer, reduced: boolean }
+function WorkbookView:_freeze_cols(win_w, full_axis)
+  local fz = self:_freeze()
+  local none = { tracks = {}, used = 0, cols_end = fz and fz.c0 or 0, reduced = false }
+  if not fz or fz.c1 <= fz.c0 then
+    return none
+  end
+  local base = full_axis or self:_col_axis(win_w, true)
+  local W = base.avail
+  local limit = W - math.max(12, math.ceil(0.4 * W))
+  if limit < 1 then
+    none.reduced = true
+    return none
+  end
+  local tracks = axis.visible({ count = fz.c1, size = base.size, gap = 1, avail = limit, min_size = 1 }, fz.c0)
+  local used, reduced = -1, false
+  for _, t in ipairs(tracks) do
+    used = used + t.size + 1
+    reduced = reduced or t.size < base.size(t.index)
+  end
+  local cols_end = tracks[#tracks] and (tracks[#tracks].index + 1) or fz.c0
+  for c = cols_end, fz.c1 - 1 do
+    if base.size(c) > 0 then
+      reduced = true
+      break
+    end
+  end
+  if not reduced then
+    cols_end = fz.c1
+  end
+  return { tracks = tracks, used = math.max(0, used), cols_end = cols_end, reduced = reduced }
+end
+
+---Lines the frozen rows take. On a short window they may take at most
+---`H - max(3, ceil(0.4 H))` lines; rows past that scroll with the body.
+---@param body_h integer
+---@return { lines: integer, rows_end: integer, reduced: boolean }
+function WorkbookView:_freeze_rows(body_h)
+  local fz = self:_freeze()
+  if not fz or fz.r1 <= fz.r0 then
+    return { lines = 0, rows_end = fz and fz.r0 or 0, reduced = false }
+  end
+  local limit = body_h - math.max(3, math.ceil(0.4 * body_h))
+  if limit < 1 then
+    return { lines = 0, rows_end = fz.r0, reduced = true }
+  end
+  local total = 0
+  for r = fz.r0, fz.r1 - 1 do
+    if total >= limit then
+      return { lines = limit, rows_end = r, reduced = true }
+    end
+    total = total + self:_row_lines(r)
+  end
+  if total > limit then
+    return { lines = limit, rows_end = fz.r1, reduced = true }
+  end
+  return { lines = total, rows_end = fz.r1, reduced = false }
+end
+
 function WorkbookView:reset_for_sheet_change()
+  self.freeze_suspended = nil
+  self.freeze_override = nil
   self.cursor_rel_row = 0
   self.cursor_rel_col = 0
   self.row_offset = 0
@@ -397,13 +493,15 @@ end
 
 ---@param win_w? integer window width, when the caller already has it
 ---@return specio.grid.Axis the active sheet's columns, indexed relative to its used range
-function WorkbookView:_col_axis(win_w)
+---@param win_w? integer
+---@param full? boolean the whole width, ignoring frozen columns
+function WorkbookView:_col_axis(win_w, full)
   if not win_w then
     win_w = select(2, self:_metrics())
   end
   if self:_absolute() then
     local compact = self:presentation() == "compact"
-    return {
+    local ax = {
       count = self:col_count(),
       size = function(c)
         local source = self:_source_col_width(c)
@@ -418,6 +516,14 @@ function WorkbookView:_col_axis(win_w)
       avail = math.max(4, win_w - (self:_source_gutter_digits() + 2) - 2),
       min_size = 1,
     }
+    if not full then
+      -- Scrolling columns share the width with the frozen ones and their separator.
+      local fg = self:_freeze_cols(win_w, ax)
+      if fg.used > 0 then
+        ax.avail = math.max(1, ax.avail - fg.used - 1)
+      end
+    end
+    return ax
   end
   local s = self:active_sheet_summary()
   local start_col = (s and s.start_col) or 0
@@ -435,6 +541,23 @@ end
 
 function WorkbookView:clamp_cursor()
   local body_h, win_w = self:_metrics()
+  local fz = self:_freeze()
+  if
+    fz
+    and (
+      (fz.r1 > fz.r0 and self.cursor_rel_row < fz.r0)
+      or (fz.c1 > fz.c0 and self.cursor_rel_col < fz.c0)
+    )
+  then
+    -- Excel cannot reach cells before a freeze; Specio keeps them reachable by suspending
+    -- it, as a viewer override (design §7.6).
+    self.freeze_suspended = true
+    fz = nil
+  end
+  if fz then
+    self:_clamp_frozen(fz, body_h, win_w)
+    return
+  end
   if self:presentation() == "source" then
     self.cursor_rel_row, self.row_offset = axis.follow_variable(
       self:row_count(),
@@ -455,6 +578,38 @@ function WorkbookView:clamp_cursor()
     self.cursor_rel_col = axis.nearest_shown(cols, self.cursor_rel_col)
   end
   self.cursor_rel_col, self.col_offset = axis.follow(cols, self.cursor_rel_col, self.col_offset)
+end
+
+---`clamp_cursor` with a frozen band: the cursor moves freely, the body scrolls only for
+---cursors past the band, and never shows frozen rows or columns a second time.
+function WorkbookView:_clamp_frozen(fz, body_h, win_w)
+  local rows = self:row_count()
+  local band = self:_freeze_rows(body_h)
+  local lo_r = band.rows_end
+  self.cursor_rel_row = math.max(0, math.min(math.max(0, rows - 1), self.cursor_rel_row))
+  self.row_offset = math.max(lo_r, self.row_offset)
+  if self.cursor_rel_row >= lo_r then
+    local source = self:presentation() == "source"
+    self.cursor_rel_row, self.row_offset = axis.follow_variable(
+      math.max(rows, lo_r + 1),
+      self.cursor_rel_row,
+      self.row_offset,
+      math.max(1, body_h - band.lines),
+      function(r)
+        return source and self:_row_lines(r) or 1
+      end
+    )
+    self.row_offset = math.max(lo_r, self.row_offset)
+  end
+
+  local cols = self:_col_axis(win_w)
+  self.cursor_rel_col = axis.nearest_shown(cols, self.cursor_rel_col)
+  local lo_c = self:_freeze_cols(win_w).cols_end
+  self.col_offset = math.max(lo_c, self.col_offset)
+  if self.cursor_rel_col >= lo_c then
+    self.cursor_rel_col, self.col_offset = axis.follow(cols, self.cursor_rel_col, self.col_offset)
+    self.col_offset = math.max(lo_c, self.col_offset)
+  end
 end
 
 function WorkbookView:_get_cached_row(rel_row)
@@ -808,9 +963,23 @@ function WorkbookView:_visible_col_windows()
   -- bound the visible range without knowing widths of columns that are not loaded yet.
   local reach = math.max(self.cursor_rel_col, self.col_offset + win_w)
   local last_col = math.max(0, math.min(self:col_count() - 1, reach))
-  local windows = {}
+  local windows, seen = {}, {}
+  local function add(w)
+    if not seen[w] then
+      seen[w] = true
+      windows[#windows + 1] = w
+    end
+  end
+  local fz = self:_freeze()
+  if fz and fz.c1 > fz.c0 then
+    -- Frozen columns stay on screen whatever the scroll position.
+    local last_frozen = math.min(fz.c1 - 1, fz.c0 + win_w, math.max(0, self:col_count() - 1))
+    for w = self.pages:window_of(fz.c0), self.pages:window_of(math.max(fz.c0, last_frozen)) do
+      add(w)
+    end
+  end
   for w = self.pages:window_of(self.col_offset), self.pages:window_of(last_col) do
-    windows[#windows + 1] = w
+    add(w)
   end
   return windows
 end
@@ -836,7 +1005,7 @@ function WorkbookView:ensure_viewport_loaded()
 
   local windows = self:_visible_col_windows()
   local absolute = self:_absolute()
-  self.pages:ensure(first_row, last_row, windows, self:col_count(), function(req, done)
+  local function fetch(req, done)
     local params = {
       session_id = self.session.session_id,
       row_limit = req.row_limit,
@@ -895,7 +1064,19 @@ function WorkbookView:ensure_viewport_loaded()
         self:render()
       end
     end)
-  end)
+  end
+  local fz = self:_freeze()
+  if fz and fz.r1 > fz.r0 then
+    -- Frozen rows stay on screen whatever the scroll position: load and pin their pages.
+    local last_frozen = math.min(fz.r1 - 1, fz.r0 + body_h, total - 1)
+    self.pages:pin(fz.r0, last_frozen)
+    if last_frozen >= fz.r0 then
+      self.pages:ensure(fz.r0, last_frozen, windows, self:col_count(), fetch)
+    end
+  else
+    self.pages:pin(nil, nil)
+  end
+  self.pages:ensure(first_row, last_row, windows, self:col_count(), fetch)
 end
 
 function WorkbookView:selection_bounds_rel()
@@ -1300,6 +1481,9 @@ function WorkbookView:render()
     end
     local mode = self:presentation()
     local labels = { source = "Source view", compact = "Compact view" }
+    if self._freeze_note and self:_absolute() then
+      table.insert(sparts, self._freeze_note)
+    end
     table.insert(sparts, labels[mode] or "Spreadsheet mode")
     local sline = " " .. table.concat(sparts, g.sep)
     table.insert(lines, sline)
@@ -1450,7 +1634,15 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local abs_r, abs_c = self:current_abs_coords()
 
   local cols = {}
+  local frozen_n = 0
+  local fz = lay and self:_freeze() or nil
+  local fcols = fz and self:_freeze_cols(win_w) or nil
+  local sep_glyph = unicode and "┃" or "|"
   if lay then
+    for _, t in ipairs(fcols and fcols.tracks or {}) do
+      cols[#cols + 1] = { index = t.index, size = t.size }
+    end
+    frozen_n = #cols
     local col_axis = self:_col_axis(win_w)
     local used = -1
     for _, track in ipairs(axis.visible(col_axis, self.col_offset)) do
@@ -1475,7 +1667,10 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
     end
   end
 
-  local hdr, hmarks = compose.header(cols, string.rep(" ", digits + 2), M.col_letters, abs_c)
+  local hdr, hmarks = compose.header(cols, string.rep(" ", digits + 2), M.col_letters, abs_c, {
+    chrome_after = frozen_n > 0 and frozen_n or nil,
+    chrome_glyph = sep_glyph,
+  })
   local last = cols[#cols]
   if last and last.index < self:col_count() - 1 and vim.fn.strdisplaywidth(hdr) + 2 <= win_w then
     local more = " " .. g.more_right
@@ -1489,7 +1684,8 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   end
   if lay and self:row_count() > 0 then
     -- A top border on the first visible row underlines the column letters above it.
-    local r0 = self.row_offset
+    local band_rows = fz and self:_freeze_rows(body_h) or nil
+    local r0 = (band_rows and band_rows.lines > 0) and fz.r0 or self.row_offset
     local first = self:_get_cached_row(r0)
     local above = r0 > 0 and self:_get_cached_row(r0 - 1) or nil
     local runs = borders.horizontal_runs(#cols, function(i)
@@ -1541,14 +1737,14 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local padding_row = { cells = {} }
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
   local wrapping = mode == "source"
-  local r = self.row_offset
-  local lines_left = body_h
-  while lines_left > 0 do
+  -- Draw row `r` in at most `room` lines; returns the lines used.
+  local function emit_row(r, room)
     local lnum = #lines
     if r >= MAX_EXCEL_ROWS then
       table.insert(lines, "")
-      lines_left = lines_left - 1
-    else
+      return 1
+    end
+    do
       local is_active_row = r == self.cursor_rel_row
       local number = text.fit_cell(tostring(r + 1), digits, "right", g.ellipsis, false)
       local gutter = " " .. number .. " "
@@ -1568,7 +1764,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
         add_mark(lnum, #gutter + 1, #gutter + 1 + #load_s, "SpecioLoading", 110)
       else
         -- A row taller than the space left is cut at the bottom of the window.
-        local height = math.min(self:_row_lines(r), lines_left)
+        local height = math.min(self:_row_lines(r), room)
         used = height
         local composed = compose.row({
           cols = cols,
@@ -1581,6 +1777,9 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
             return self:_wrapped(cell, width, max_lines)
           end,
           overflow = true,
+          frozen_cols = frozen_n,
+          chrome_after = frozen_n > 0 and frozen_n or nil,
+          chrome_glyph = sep_glyph,
           hash_numbers = mode == "source",
           between_blank = function(lo, hi)
             for c = lo + 1, hi - 1 do
@@ -1668,10 +1867,34 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
       if is_active_row then
         cursor_line = lnum + 1
       end
-      lines_left = lines_left - used
+      return used
     end
+  end
+
+  local lines_left = body_h
+  local band = fz and self:_freeze_rows(body_h) or nil
+  if band and band.lines > 0 then
+    -- Frozen rows first; the body below never repeats them.
+    local room = band.lines
+    local r = fz.r0
+    while room > 0 and r < band.rows_end do
+      room = room - emit_row(r, room)
+      r = r + 1
+    end
+    lines_left = lines_left - (band.lines - room)
+    -- The pane edge between rows: an underline, so no line is spent on it.
+    add_mark(#lines - 1, 0, #lines[#lines], "SpecioFrozenEdge", 107)
+  end
+  local r = self.row_offset
+  while lines_left > 0 do
+    lines_left = lines_left - emit_row(r, lines_left)
     r = r + 1
   end
+  local reduced = (band and band.reduced) or (fcols and fcols.reduced)
+  self._freeze_note = (reduced and "frozen pane reduced (window too small)")
+    or (self.freeze_suspended and "freeze suspended")
+    or (lay.layout.pane and lay.layout.pane.kind == "split_unsupported" and "split panes shown as one")
+    or nil
   self._render_counts = nil
   return total_rows, active_byte_col, cursor_line
 end

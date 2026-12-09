@@ -188,7 +188,10 @@ h.describe("Workbook view: source layouts", function()
 
   h.it("opens a sheet at its saved top-left cell", function()
     with_session(nil, function(sess)
+      -- Without a freeze, the view's top-left cell; FreezeOrigin covers the frozen case.
       local wb = select(sess, "FreezeOrigin")
+      wb.freeze_override = false
+      wb:_apply_initial_scroll()
       h.assert.eq({ wb:current_abs_coords() }, { 4, 2 }, "sheetView topLeftCell C5")
     end)
   end)
@@ -564,6 +567,129 @@ h.describe("Workbook view: source layouts", function()
       wb.presentation_override = "semantic"
       h.assert.eq(wb:presentation_facts(0, 0), nil, "semantic view has no presentation section")
       wb.presentation_override = nil
+    end)
+  end)
+
+  -- Grid rows as { [excel_row] = line }, and the excel rows in screen order.
+  local function grid_rows(sess)
+    local by_row, order = {}, {}
+    for _, l in ipairs(buf_lines(sess)) do
+      local n = l:match("^%s+(%d+) │")
+      if n then
+        by_row[tonumber(n)] = l
+        order[#order + 1] = tonumber(n)
+      end
+    end
+    return by_row, order
+  end
+
+  local function move(wb, rows, cols)
+    if rows ~= 0 then
+      wb:move_rows(rows)
+    end
+    if cols ~= 0 then
+      wb:move_cols(cols)
+    end
+    settle(wb)
+    wb:render()
+  end
+
+  h.it("keeps source frozen rows and columns on screen while the body scrolls", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "FreezeBoth")
+      h.assert.eq({ wb:current_abs_coords() }, { 1, 1 }, "opens at the pane's top-left cell, B2")
+      local rows, order = grid_rows(sess)
+      h.assert.eq(order[1], 1)
+      h.assert.matches(rows[1], "^%s+1 │A1%s+┃B1%s+│", "column A frozen, then a separator")
+
+      move(wb, 30, 20)
+      rows, order = grid_rows(sess)
+      h.assert.eq(order[1], 1, "row 1 stays first")
+      h.assert.eq(order[2], wb.row_offset + 1, "the body follows")
+      h.assert.truthy(order[2] > 2, "the body scrolled")
+      local seen = {}
+      for _, r in ipairs(order) do
+        h.assert.falsy(seen[r], "no row is drawn twice")
+        seen[r] = true
+      end
+      h.assert.matches(rows[1], "^%s+1 │A1%s+┃[F-Z]1 ", "column A stays, the rest scrolled")
+      h.assert.matches(rows[order[#order]], "^%s+%d+ │A%d+%s+┃")
+      h.assert.truthy(count_marks(sess, "^SpecioFrozenEdge$") == 1, "one edge under the band")
+
+      -- Moving into the band does not scroll the body.
+      local off = wb.row_offset
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      h.assert.eq(wb.row_offset, off)
+      h.assert.eq({ wb:current_abs_coords() }, { 0, 0 })
+    end)
+  end)
+
+  h.it("freezes from the view's top-left cell and opens the body where the author left it", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "FreezeOrigin")
+      h.assert.eq({ wb:current_abs_coords() }, { 8, 3 }, "D9")
+      local _, order = grid_rows(sess)
+      h.assert.eq({ order[1], order[2], order[3] }, { 5, 6, 9 }, "rows 5-6 frozen, body from 9")
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "\n%s+C%s+┃%s+D ", "column C frozen")
+
+      -- Excel cannot reach cells before the freeze; Specio suspends it to get there.
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      wb:render()
+      _, order = grid_rows(sess)
+      h.assert.eq(order[1], 1)
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "freeze suspended")
+    end)
+  end)
+
+  h.it("freezes rows only, columns only, and never treats a split as a freeze", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "FreezeRows")
+      move(wb, 40, 0)
+      local _, order = grid_rows(sess)
+      h.assert.eq({ order[1], order[2] }, { 1, 2 })
+      h.assert.truthy(order[3] > 3)
+      h.assert.falsy(table.concat(buf_lines(sess), "\n"):find("┃", 1, true), "no column separator")
+
+      wb = select(sess, "FreezeCols")
+      move(wb, 0, 30)
+      local rows = grid_rows(sess)
+      h.assert.matches(rows[1], "^%s+1 │A1%s+│B1%s+┃", "A and B frozen")
+
+      wb = select(sess, "Split")
+      h.assert.eq(wb:_freeze(), nil)
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "split panes shown as one")
+    end)
+  end)
+
+  h.it("reduces the frozen band on small windows and keeps every cell reachable", function()
+    with_session(nil, function(sess)
+      vim.o.lines = 14
+      local wb = select(sess, "FreezeBoth")
+      wb:render()
+      local text = table.concat(buf_lines(sess), "\n")
+      h.assert.matches(text, "frozen pane reduced")
+      -- The freeze itself is unchanged, and rows that no longer fit the band scroll.
+      h.assert.truthy(wb:_freeze() ~= nil)
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      wb:render()
+      h.assert.eq({ wb:current_abs_coords() }, { 0, 0 })
+      local _, order = grid_rows(sess)
+      h.assert.truthy(vim.tbl_contains(order, 1), "A1 is on screen")
+      vim.o.lines = 30
+      wb:render()
+      h.assert.falsy(table.concat(buf_lines(sess), "\n"):find("frozen pane reduced", 1, true))
+    end)
+  end)
+
+  h.it("keeps frozen rows cached while the body scrolls far away", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "FreezeRows")
+      move(wb, 59, 0)
+      h.assert.truthy(wb:_get_cached_row(0) ~= nil, "row 1 is still cached")
+      h.assert.truthy(wb.pages.pinned[0], "its page is pinned")
     end)
   end)
 

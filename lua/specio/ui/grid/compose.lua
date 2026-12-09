@@ -678,18 +678,28 @@ end
 ---@param gutter string blank gutter of the same width as row gutters
 ---@param letters fun(abs_col: integer): string
 ---@param active_col integer|nil absolute column of the cursor
----@return string line, specio.grid.Mark[] marks
-function M.header(cols, gutter, letters, active_col)
+---@param opts? { chrome_after?: integer, chrome_glyph?: string } frozen-pane separator
+---@return string line, specio.grid.Mark[] marks one per column, in order, then the separator's
+function M.header(cols, gutter, letters, active_col, opts)
   local parts, marks = { gutter, " " }, {}
   local pos = #gutter + 1
-  for _, col in ipairs(cols) do
+  local chrome_after = opts and opts.chrome_after
+  local sep_mark
+  for i, col in ipairs(cols) do
     local fitted = text.fit_cell(letters(col.index), col.size, "center", "", false)
     local hl = (col.index == active_col) and "SpecioColumnHeaderActive" or "SpecioHeader"
     marks[#marks + 1] = { line = 0, s = pos, e = pos + #fitted, hl = hl, prio = 115 }
     parts[#parts + 1] = fitted
-    parts[#parts + 1] = " "
-    pos = pos + #fitted + 1
+    pos = pos + #fitted
+    local gap = " "
+    if chrome_after and i == chrome_after and i < #cols then
+      gap = opts.chrome_glyph
+      sep_mark = { line = 0, s = pos, e = pos + #gap, hl = "SpecioFrozenSeparator", prio = 120 }
+    end
+    parts[#parts + 1] = gap
+    pos = pos + #gap
   end
+  marks[#marks + 1] = sep_mark
   return table.concat(parts), marks
 end
 

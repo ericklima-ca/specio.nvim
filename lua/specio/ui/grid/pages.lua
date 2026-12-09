@@ -40,6 +40,7 @@ function M.new(opts)
     window = opts.window,
     max_pages = opts.max_pages,
     generation = 0,
+    pinned = {}, -- [page_idx] = true, never evicted
   }, Pages)
   self:clear()
   return self
@@ -132,7 +133,31 @@ function Pages:put(page_idx, payload)
   end
   table.insert(self.order, page_idx)
   while #self.order > self.max_pages do
-    self.pages[table.remove(self.order, 1)] = nil
+    -- Pinned pages (frozen rows) stay; the oldest other page goes.
+    local victim
+    for i, p in ipairs(self.order) do
+      if not self.pinned[p] then
+        victim = i
+        break
+      end
+    end
+    if not victim then
+      break
+    end
+    self.pages[table.remove(self.order, victim)] = nil
+  end
+end
+
+---Keep the pages holding rows `first_row`..`last_row` cached whatever else is loaded, for
+---frozen rows that stay on screen while the body scrolls. Replaces earlier pins; nil unpins.
+---@param first_row integer|nil
+---@param last_row integer|nil
+function Pages:pin(first_row, last_row)
+  self.pinned = {}
+  if first_row and last_row and last_row >= first_row then
+    for p = self:page_of(first_row), self:page_of(last_row) do
+      self.pinned[p] = true
+    end
   end
 end
 

@@ -115,4 +115,24 @@ h.describe("specio.ui.grid.pages", function()
     p:ensure(0, 9, { 0 }, 4, rec.fetch)
     h.assert.eq(#rec.requests, 3, "a failed request is retried on the next ensure")
   end)
+
+  h.it("never evicts pinned pages", function()
+    local p = pages_mod.new({ page_size = 10, window = 4, max_pages = 2 })
+    p:pin(0, 5)
+    for first = 0, 40, 10 do
+      local rec = recorder()
+      p:ensure(first, first + 9, { 0 }, 4, rec.fetch)
+      for _, r in ipairs(rec.requests) do
+        r.done(payload_for(r.req))
+      end
+    end
+    h.assert.truthy(p:row(0) ~= nil, "the pinned page survived")
+    h.assert.truthy(p:row(40) ~= nil)
+    h.assert.eq(p:row(20), nil, "unpinned pages were evicted")
+    p:pin(nil, nil)
+    local rec = recorder()
+    p:ensure(50, 59, { 0 }, 4, rec.fetch)
+    rec.requests[1].done(payload_for(rec.requests[1].req))
+    h.assert.eq(p:row(0), nil, "unpinned, it ages out like any page")
+  end)
 end)
