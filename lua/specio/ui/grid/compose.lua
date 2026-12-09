@@ -164,7 +164,20 @@ end
 ---Text of a cell fitted to exactly `width` display cells, honoring alignment, indent, the
 ---`fill` alignment and, when `hash_numbers` is set, Excel's `###` for numbers that do not fit.
 ---@return string padded, boolean truncated
+local SPACES = {}
+local function spaces(n)
+  local sp = SPACES[n]
+  if not sp then
+    sp = string.rep(" ", n)
+    SPACES[n] = sp
+  end
+  return sp
+end
+
 local function fit(cell, width, ellipsis, hash_numbers)
+  if cell.text == "" and not cell.truncated then
+    return spaces(width), false
+  end
   local st = cell.style
   if st and st.halign == "fill" and cell.text ~= "" and not cell.numeric then
     local unit = cell.text
@@ -311,6 +324,7 @@ function M.row(spec)
 
   local cols = spec.cols
   local n = #cols
+  local blank_run -- end of the last gridline mark while only unstyled blank cells follow it
   local views = {}
   for i, col in ipairs(cols) do
     views[i] = spec.cell(col.index) or false
@@ -333,7 +347,13 @@ function M.row(spec)
     end
     local s = pos
     push(e.glyph)
-    if e.kind == "border" then
+    local prev = marks[#marks]
+    local extend = blank_run and prev and prev.hl == "SpecioGridLine" and prev.e == blank_run
+    if e.kind == "grid" and extend then
+      -- Only blank cells since the previous gridline: one mark spans them all, which looks
+      -- the same and keeps extmark counts low on empty stretches of the sheet.
+      prev.e = pos
+    elseif e.kind == "border" then
       mark(s, pos, spec.border_hl and spec.border_hl(e.border) or "SpecioGridBorder", 108)
     elseif e.kind == "grid" then
       mark(s, pos, "SpecioGridLine", 108)
@@ -367,13 +387,21 @@ function M.row(spec)
       local col = cols[i]
       local s = pos
       if not cell then
+        blank_run = nil
         local fitted = text.fit_cell(spec.loading_text, col.size, "left", spec.ellipsis, false)
         push(fitted)
         mark(s, pos, "SpecioLoading", 110)
       else
         local fitted, truncated = fit(cell, col.size, spec.ellipsis, spec.hash_numbers)
+        local last = marks[#marks]
+        local quiet = cell.text == "" and not cell.style and not cell.hl
         push(fitted)
         style_marks(cell, s, pos)
+        if quiet and last and last.hl == "SpecioGridLine" and last.e == s then
+          blank_run = s
+        else
+          blank_run = nil
+        end
         if truncated and #fitted >= #spec.ellipsis then
           mark(pos - #spec.ellipsis, pos, "SpecioCellTruncated", 115)
         end
@@ -382,6 +410,7 @@ function M.row(spec)
       spans[col.index] = rects[col.index]
     else
       -- Overflowing text painted across columns i..k, inner boundaries included.
+      blank_run = nil
       local starts, width = {}, 0
       for j = i, k do
         starts[j] = width

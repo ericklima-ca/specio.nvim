@@ -984,10 +984,19 @@ end
 ---@param r integer relative (= absolute) row
 ---@param c integer absolute column
 ---@return specio.grid.CellView|nil nil while the column window is loading
+local PADDING_CELL = { text = "", kind = "blank", blank = true }
+
 function WorkbookView:_cell_view(row_dto, r, c)
-  if r >= self:row_count() or c >= self:col_count() then
+  local rc = self._render_counts
+  local rows, cols
+  if rc then
+    rows, cols = rc[1], rc[2]
+  else
+    rows, cols = self:row_count(), self:col_count()
+  end
+  if r >= rows or c >= cols then
     -- Past the used range: the sheet holds nothing there.
-    return { text = "", kind = "blank", blank = true }
+    return PADDING_CELL
   end
   local wc = row_dto.cells and row_dto.cells[c + 1]
   if wc == nil then
@@ -1092,12 +1101,14 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   end
 
   local total_rows = self:row_count()
+  self._render_counts = { total_rows, self:col_count() }
   local sel = self:selection_bounds_rel()
   local mode = self:presentation()
   local gridlines = mode == "source" and lay.layout.show_grid_lines == true
   local active_byte_col, cursor_line = 1, nil
 
   local padding_row = { cells = {} }
+  local padding_cache -- composed padding row without its gutter, shared by all padding rows
   for i = 0, body_h - 1 do
     local r = self.row_offset + i
     local lnum = #lines
@@ -1109,7 +1120,13 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
       local gutter = " " .. number .. " "
       local gutter_hl = is_active_row and "SpecioRowHeaderActive" or "SpecioRowNumber"
       local row_dto = (r >= total_rows) and padding_row or self:_get_cached_row(r)
-      if not row_dto then
+      if row_dto == padding_row and padding_cache and not is_active_row then
+        table.insert(lines, gutter .. padding_cache.rest)
+        add_mark(lnum, 0, #gutter, gutter_hl, 105)
+        for _, m in ipairs(padding_cache.marks) do
+          add_mark(lnum, m.s, m.e, m.hl, m.prio)
+        end
+      elseif not row_dto then
         local load_s = "Loading rows..."
         table.insert(lines, gutter .. " " .. load_s)
         add_mark(lnum, 0, #gutter, gutter_hl, 105)
@@ -1143,6 +1160,16 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
         for _, m in ipairs(composed.marks) do
           add_mark(lnum + m.line, m.s, m.e, m.hl, m.prio)
         end
+        if row_dto == padding_row and not is_active_row then
+          -- Gutters share one width per render, so the rest of the row is reusable as is.
+          local marks = {}
+          for _, m in ipairs(composed.marks) do
+            if m.s >= #gutter then
+              marks[#marks + 1] = m
+            end
+          end
+          padding_cache = { rest = line:sub(#gutter + 1), marks = marks }
+        end
         for _, col in ipairs(cols) do
           local rect = composed.rects[col.index]
           local match_idx = self.search_match_map[string.format("%d:%d", r, col.index)]
@@ -1173,6 +1200,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
       end
     end
   end
+  self._render_counts = nil
   return total_rows, active_byte_col, cursor_line
 end
 

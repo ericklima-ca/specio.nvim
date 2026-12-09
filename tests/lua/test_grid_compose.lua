@@ -92,6 +92,21 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(#marks_with(row, "SpecioGridLine"), 3)
   end)
 
+  h.it("merges gridline marks across blank cells but not across text", function()
+    local blank = { text = "", kind = "blank", blank = true }
+    local row = compose.row(spec({
+      { index = 0, size = 3 },
+      { index = 1, size = 3 },
+      { index = 2, size = 3 },
+      { index = 3, size = 3 },
+    }, { [0] = blank, [1] = blank, [2] = cellv("x"), [3] = blank }))
+    h.assert.eq(row.lines[1], " 12 │   │   │x  │   │")
+    local grid = marks_with(row, "SpecioGridLine")
+    h.assert.eq(#grid, 2, "edges 0-2 merge across A and B; edges 3-4 merge across D")
+    h.assert.eq(row.lines[1]:sub(grid[1].s + 1, grid[1].e), "│   │   │")
+    h.assert.eq(row.lines[1]:sub(grid[2].s + 1, grid[2].e), "│   │")
+  end)
+
   h.it("draws no gridlines when the sheet turns them off", function()
     local row =
       compose.row(spec({ { index = 0, size = 4 } }, { [0] = cellv("x") }, { gridlines = false }))
