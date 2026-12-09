@@ -1,0 +1,64 @@
+editor 40x16  window 40x13
+-- lines --
+  1| Specio / inventory.csv          TABLE |
+  2|───────────────────────────────────────|
+  3|   #  SKU     Product             ▶|
+  4|───────────────────────────────────────|
+  5|   1  00101   Laptop Pro 14      |
+  6|   2  00102   4K Monitor         |
+  7|   3  00103   Mechanical Keyboard|
+  8|   4  00104   Wireless Mouse     |
+  9|   5  00105   USB-C Dock         |
+ 10|   6  00106   Studio Headset     |
+ 11|───────────────────────────────────────|
+ 12| Row 1 / 7 · Col 1/8 (SKU:string) · No filters|
+ 13| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+-- marks (line start-end group priority) --
+  1   0-23  SpecioTitle p110
+  1  33-39  SpecioBadge p120
+  2   0-117 SpecioSeparator p100
+  3   1-4   SpecioRowNumber p110
+  3   6-12  SpecioHeaderActive p115
+  3  14-33  SpecioHeader p115
+  3  33-37  SpecioStatus p110
+  4   0-117 SpecioSeparator p100
+  5   0-33  SpecioRowActive p90
+  5   1-4   SpecioRowNumber p105
+  5   6-12  SpecioTypeString p110
+  5   6-12  SpecioCellActive p150
+  5  14-33  SpecioTypeString p110
+  6   1-4   SpecioRowNumber p105
+  6   6-12  SpecioTypeString p110
+  6  14-33  SpecioTypeString p110
+  7   1-4   SpecioRowNumber p105
+  7   6-12  SpecioTypeString p110
+  7  14-33  SpecioTypeString p110
+  8   1-4   SpecioRowNumber p105
+  8   6-12  SpecioTypeString p110
+  8  14-33  SpecioTypeString p110
+  9   1-4   SpecioRowNumber p105
+  9   6-12  SpecioTypeString p110
+  9  14-33  SpecioTypeString p110
+ 10   1-4   SpecioRowNumber p105
+ 10   6-12  SpecioTypeString p110
+ 10  14-33  SpecioTypeString p110
+ 11   0-117 SpecioSeparator p100
+ 12   0-48  SpecioStatus p110
+ 13   1-2   SpecioHintKey p110
+ 13   2-9   SpecioHintDesc p110
+ 13  11-12  SpecioHintKey p110
+ 13  12-19  SpecioHintDesc p110
+ 13  21-22  SpecioHintKey p110
+ 13  22-27  SpecioHintDesc p110
+ 13  29-34  SpecioHintKey p110
+ 13  34-42  SpecioHintDesc p110
+ 13  44-45  SpecioHintKey p110
+ 13  45-52  SpecioHintDesc p110
+ 13  54-55  SpecioHintKey p110
+ 13  55-60  SpecioHintDesc p110
+ 13  62-64  SpecioHintKey p110
+ 13  64-71  SpecioHintDesc p110
+ 13  73-74  SpecioHintKey p110
+ 13  74-79  SpecioHintDesc p110
+-- cursor --
+line 5 col 6  topline 1 leftcol 0

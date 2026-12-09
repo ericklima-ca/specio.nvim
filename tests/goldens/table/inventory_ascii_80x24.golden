@@ -1,0 +1,107 @@
+editor 80x24  window 80x21
+-- lines --
+  1| Specio / inventory.csv                                                  TABLE |
+  2|-------------------------------------------------------------------------------|
+  3|   #  SKU     Product              Category      Stock    Price  Active >|
+  4|-------------------------------------------------------------------------------|
+  5|   1  00101   Laptop Pro 14        Electronics     120  1299.99  true  |
+  6|   2  00102   4K Monitor           Electronics      84   349.50  true  |
+  7|   3  00103   Mechanical Keyboard  Accessories     210    89.00  true  |
+  8|   4  00104   Wireless Mouse       Accessories       0    39.95  false |
+  9|   5  00105   USB-C Dock           Accessories      45   149.00  true  |
+ 10|   6  00106   Studio Headset       Audio            15    59.00  false |
+ 11|   7  00107   Desk Mat             Accessories     300    24.50  true  |
+ 12||
+ 13||
+ 14||
+ 15||
+ 16||
+ 17||
+ 18||
+ 19|-------------------------------------------------------------------------------|
+ 20| Row 1 / 7 | Col 1/8 (SKU:string) | No filters|
+ 21| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+-- marks (line start-end group priority) --
+  1   0-23  SpecioTitle p110
+  1  73-79  SpecioBadge p120
+  2   0-79  SpecioSeparator p100
+  3   1-4   SpecioRowNumber p110
+  3   6-12  SpecioHeaderActive p115
+  3  14-33  SpecioHeader p115
+  3  35-46  SpecioHeader p115
+  3  48-54  SpecioHeader p115
+  3  56-63  SpecioHeader p115
+  3  65-71  SpecioHeader p115
+  3  71-73  SpecioStatus p110
+  4   0-79  SpecioSeparator p100
+  5   0-71  SpecioRowActive p90
+  5   1-4   SpecioRowNumber p105
+  5   6-12  SpecioTypeString p110
+  5   6-12  SpecioCellActive p150
+  5  14-33  SpecioTypeString p110
+  5  35-46  SpecioTypeString p110
+  5  48-54  SpecioTypeNumber p110
+  5  56-63  SpecioTypeFloat p110
+  5  65-71  SpecioTypeBoolean p110
+  6   1-4   SpecioRowNumber p105
+  6   6-12  SpecioTypeString p110
+  6  14-33  SpecioTypeString p110
+  6  35-46  SpecioTypeString p110
+  6  48-54  SpecioTypeNumber p110
+  6  56-63  SpecioTypeFloat p110
+  6  65-71  SpecioTypeBoolean p110
+  7   1-4   SpecioRowNumber p105
+  7   6-12  SpecioTypeString p110
+  7  14-33  SpecioTypeString p110
+  7  35-46  SpecioTypeString p110
+  7  48-54  SpecioTypeNumber p110
+  7  56-63  SpecioTypeFloat p110
+  7  65-71  SpecioTypeBoolean p110
+  8   1-4   SpecioRowNumber p105
+  8   6-12  SpecioTypeString p110
+  8  14-33  SpecioTypeString p110
+  8  35-46  SpecioTypeString p110
+  8  48-54  SpecioTypeNumber p110
+  8  56-63  SpecioTypeFloat p110
+  8  65-71  SpecioTypeBoolean p110
+  9   1-4   SpecioRowNumber p105
+  9   6-12  SpecioTypeString p110
+  9  14-33  SpecioTypeString p110
+  9  35-46  SpecioTypeString p110
+  9  48-54  SpecioTypeNumber p110
+  9  56-63  SpecioTypeFloat p110
+  9  65-71  SpecioTypeBoolean p110
+ 10   1-4   SpecioRowNumber p105
+ 10   6-12  SpecioTypeString p110
+ 10  14-33  SpecioTypeString p110
+ 10  35-46  SpecioTypeString p110
+ 10  48-54  SpecioTypeNumber p110
+ 10  56-63  SpecioTypeFloat p110
+ 10  65-71  SpecioTypeBoolean p110
+ 11   1-4   SpecioRowNumber p105
+ 11   6-12  SpecioTypeString p110
+ 11  14-33  SpecioTypeString p110
+ 11  35-46  SpecioTypeString p110
+ 11  48-54  SpecioTypeNumber p110
+ 11  56-63  SpecioTypeFloat p110
+ 11  65-71  SpecioTypeBoolean p110
+ 19   0-79  SpecioSeparator p100
+ 20   0-46  SpecioStatus p110
+ 21   1-2   SpecioHintKey p110
+ 21   2-9   SpecioHintDesc p110
+ 21  11-12  SpecioHintKey p110
+ 21  12-19  SpecioHintDesc p110
+ 21  21-22  SpecioHintKey p110
+ 21  22-27  SpecioHintDesc p110
+ 21  29-34  SpecioHintKey p110
+ 21  34-42  SpecioHintDesc p110
+ 21  44-45  SpecioHintKey p110
+ 21  45-52  SpecioHintDesc p110
+ 21  54-55  SpecioHintKey p110
+ 21  55-60  SpecioHintDesc p110
+ 21  62-64  SpecioHintKey p110
+ 21  64-71  SpecioHintDesc p110
+ 21  73-74  SpecioHintKey p110
+ 21  74-79  SpecioHintDesc p110
+-- cursor --
+line 5 col 6  topline 1 leftcol 0

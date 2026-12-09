@@ -39,6 +39,22 @@ This executes all Lua unit tests (`tests/lua/`) and end-to-end Neovim + `specio-
 tests (`tests/integration/`) using headless Neovim (`nvim --headless -u NONE`) with zero external
 test framework dependencies.
 
+### Render goldens
+
+`tests/integration/test_render_goldens.lua` renders the Workbook and Table views at fixed editor
+sizes and compares each result with a golden in `tests/goldens/`. A golden holds the exact buffer
+text, every highlight extmark (position, group and priority), the cursor and the window view, so
+any visible change to rendering fails the test with a line diff.
+
+When a rendering change is intended, regenerate the goldens and review the diff before committing:
+
+```bash
+SPECIO_UPDATE_GOLDENS=1 ./scripts/test_nvim.sh tests/integration/test_render_goldens.lua
+git diff tests/goldens/
+```
+
+A missing golden is a failure, never created implicitly.
+
 ## Benchmarking
 
 ```bash

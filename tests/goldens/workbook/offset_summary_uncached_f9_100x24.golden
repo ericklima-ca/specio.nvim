@@ -1,0 +1,99 @@
+editor 100x24  window 100x21
+-- lines --
+  1| Specio / financial_report.xlsx                                                           WORKBOOK |
+  2| Cell: F9 (blank)  fx: =F8*1.15  [no cached value]|
+  3|───────────────────────────────────────────────────────────────────────────────────────────────────|
+  4|                   C                 D        E         F    |
+  5|───────────────────────────────────────────────────────────────────────────────────────────────────|
+  6|    3  Q4 Executive Summary       ←        ←         ←       |
+  7|    4  KPI                        Region             Value   |
+  8|    5  Gross Revenue              Global               189033|
+  9|    6  Total Expenses             ↑                    118300|
+ 10|    7                                                        |
+ 11|    8  Net Operating Surplus      Global                70733|
+ 12|    9  Uncached Forecast Formula  Q1-Next            =F8*1.15|
+ 13||
+ 14||
+ 15||
+ 16||
+ 17||
+ 18|───────────────────────────────────────────────────────────────────────────────────────────────────|
+ 19|  Sales    Expenses   [ OffsetSummary ]   EmptyNotes |
+ 20| Sheet 3/4 (C3:F9) · Cell F9 · 4 formulas · 2 merged · Spreadsheet mode|
+ 21| ]s/[s Sheet  go Cell  Enter Inspect  d Dataset  / Search  v Select  y Copy  e Export  ? Help|
+-- marks (line start-end group priority) --
+  1   0-31  SpecioTitle p110
+  1  90-99  SpecioBadge p120
+  2   1-9   SpecioTitle p115
+  2   9-19  SpecioStatus p110
+  2  19-31  SpecioFormula p115
+  2  31-50  SpecioStatus p115
+  3   0-297 SpecioSeparator p100
+  4   7-32  SpecioHeader p115
+  4  34-41  SpecioHeader p115
+  4  43-51  SpecioHeader p115
+  4  53-61  SpecioHeaderActive p115
+  5   0-297 SpecioSeparator p100
+  6   1-5   SpecioRowNumber p105
+  6   7-32  SpecioTypeString p110
+  6  34-43  SpecioTypeEmpty p110
+  6  45-55  SpecioTypeEmpty p110
+  6  57-67  SpecioTypeEmpty p110
+  7   1-5   SpecioRowNumber p105
+  7   7-32  SpecioTypeString p110
+  7  34-41  SpecioTypeString p110
+  7  43-51  SpecioTypeNull p110
+  7  53-61  SpecioTypeString p110
+  8   1-5   SpecioRowNumber p105
+  8   7-32  SpecioTypeString p110
+  8  34-41  SpecioTypeString p110
+  8  43-51  SpecioTypeNull p110
+  8  53-61  SpecioTypeFloat p110
+  9   1-5   SpecioRowNumber p105
+  9   7-32  SpecioTypeString p110
+  9  34-43  SpecioTypeEmpty p110
+  9  45-53  SpecioTypeNull p110
+  9  55-63  SpecioTypeFloat p110
+ 10   1-5   SpecioRowNumber p105
+ 10   7-32  SpecioTypeNull p110
+ 10  34-41  SpecioTypeNull p110
+ 10  43-51  SpecioTypeNull p110
+ 10  53-61  SpecioTypeNull p110
+ 11   1-5   SpecioRowNumber p105
+ 11   7-32  SpecioTypeString p110
+ 11  34-41  SpecioTypeString p110
+ 11  43-51  SpecioTypeNull p110
+ 11  53-61  SpecioTypeFloat p110
+ 12   0-61  SpecioRowActive p90
+ 12   1-5   SpecioRowNumber p105
+ 12   7-32  SpecioTypeString p110
+ 12  34-41  SpecioTypeString p110
+ 12  43-51  SpecioTypeNull p110
+ 12  53-61  SpecioFormula p110
+ 12  53-61  SpecioCellActive p150
+ 18   0-297 SpecioSeparator p100
+ 19   1-8   SpecioSheetInactive p115
+ 19  10-20  SpecioSheetInactive p115
+ 19  22-39  SpecioSheetActive p115
+ 19  41-53  SpecioSheetInactive p115
+ 20   0-75  SpecioStatus p110
+ 21   1-6   SpecioHintKey p110
+ 21   6-12  SpecioHintDesc p110
+ 21  14-16  SpecioHintKey p110
+ 21  16-21  SpecioHintDesc p110
+ 21  23-28  SpecioHintKey p110
+ 21  28-36  SpecioHintDesc p110
+ 21  38-39  SpecioHintKey p110
+ 21  39-47  SpecioHintDesc p110
+ 21  49-50  SpecioHintKey p110
+ 21  50-57  SpecioHintDesc p110
+ 21  59-60  SpecioHintKey p110
+ 21  60-67  SpecioHintDesc p110
+ 21  69-70  SpecioHintKey p110
+ 21  70-75  SpecioHintDesc p110
+ 21  77-78  SpecioHintKey p110
+ 21  78-85  SpecioHintDesc p110
+ 21  87-88  SpecioHintKey p110
+ 21  88-93  SpecioHintDesc p110
+-- cursor --
+line 12 col 53  topline 1 leftcol 0

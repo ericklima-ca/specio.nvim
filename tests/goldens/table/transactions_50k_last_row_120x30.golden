@@ -1,0 +1,270 @@
+editor 120x30  window 120x27
+-- lines --
+  1| Specio / transactions_50k.csv                                                                                   TABLE |
+  2|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+  3|      #  tx_id       account  merchant            category         amount  currency  status    settled  tx_date    ▶|
+  4|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+  5| 49,981  TX-0049981  001481   Nordic Coffee Co    Travel          1342.97  EUR       settled   true     2026-01-02|
+  6| 49,982  TX-0049982  001482   Metro Transit       Supplies        1343.34  GBP       settled   true     2026-01-03|
+  7| 49,983  TX-0049983  001483   Apex Hardware       Dining          1343.71  JPY       pending   false    2026-01-04|
+  8| 49,984  TX-0049984  001484   Studio Supply       Software        1344.08  BRL       flagged   false    2026-01-05|
+  9| 49,985  TX-0049985  001485   GreenLeaf Market    Logistics       -1344.…  CAD       refunded  false    2026-01-06|
+ 10| 49,986  TX-0049986  001486   Skyline Airlines    Payroll         1344.82  USD       settled   true     2026-01-07|
+ 11| 49,987  TX-0049987  001487   BookVault Press     Infrastructure  1345.19  EUR       settled   true     2026-01-08|
+ 12| 49,988  TX-0049988  001488   Velocity Logistics  Travel          1345.56  GBP       settled   true     2026-01-09|
+ 13| 49,989  TX-0049989  001489   Pulse Health Lab    Supplies        1345.93  JPY       pending   false    2026-01-10|
+ 14| 49,990  TX-0049990  001490   CloudHost Inc       Dining          1346.30  BRL       flagged   false    2026-01-11|
+ 15| 49,991  TX-0049991  001491   Nordic Coffee Co    Software        -1346.…  CAD       refunded  false    2026-01-12|
+ 16| 49,992  TX-0049992  001492   Metro Transit       Logistics       1347.04  USD       settled   true     2026-01-13|
+ 17| 49,993  TX-0049993  001493   Apex Hardware       Payroll         1347.41  EUR       settled   true     2026-01-14|
+ 18| 49,994  TX-0049994  001494   Studio Supply       Infrastructure  1347.78  GBP       settled   true     2026-01-15|
+ 19| 49,995  TX-0049995  001495   GreenLeaf Market    Travel          1348.15  JPY       pending   false    2026-01-16|
+ 20| 49,996  TX-0049996  001496   Skyline Airlines    Supplies        1348.52  BRL       flagged   false    2026-01-17|
+ 21| 49,997  TX-0049997  001497   BookVault Press     Dining          -1348.…  CAD       refunded  false    2026-01-18|
+ 22| 49,998  TX-0049998  001498   Velocity Logistics  Software        1349.26  USD       settled   true     2026-01-19|
+ 23| 49,999  TX-0049999  001499   Pulse Health Lab    Logistics       1349.63  EUR       settled   true     2026-01-20|
+ 24| 50,000  TX-0050000  001000   CloudHost Inc       Payroll            0.00  GBP       settled   true     2026-01-21|
+ 25|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ 26| Row 50,000 / 50,000 · Col 1/10 (tx_id:string) · No filters|
+ 27| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+-- marks (line start-end group priority) --
+  1   0-30  SpecioTitle p110
+  1 113-119 SpecioBadge p120
+  2   0-357 SpecioSeparator p100
+  3   1-7   SpecioRowNumber p110
+  3   9-19  SpecioHeaderActive p115
+  3  21-28  SpecioHeader p115
+  3  30-48  SpecioHeader p115
+  3  50-64  SpecioHeader p115
+  3  66-73  SpecioHeader p115
+  3  75-83  SpecioHeader p115
+  3  85-93  SpecioHeader p115
+  3  95-102 SpecioHeader p115
+  3 104-114 SpecioHeader p115
+  3 114-118 SpecioStatus p110
+  4   0-357 SpecioSeparator p100
+  5   1-7   SpecioRowNumber p105
+  5   9-19  SpecioTypeString p110
+  5  21-28  SpecioTypeString p110
+  5  30-48  SpecioTypeString p110
+  5  50-64  SpecioTypeString p110
+  5  66-73  SpecioTypeFloat p110
+  5  75-83  SpecioTypeString p110
+  5  85-93  SpecioTypeString p110
+  5  95-102 SpecioTypeBoolean p110
+  5 104-114 SpecioTypeDate p110
+  6   1-7   SpecioRowNumber p105
+  6   9-19  SpecioTypeString p110
+  6  21-28  SpecioTypeString p110
+  6  30-48  SpecioTypeString p110
+  6  50-64  SpecioTypeString p110
+  6  66-73  SpecioTypeFloat p110
+  6  75-83  SpecioTypeString p110
+  6  85-93  SpecioTypeString p110
+  6  95-102 SpecioTypeBoolean p110
+  6 104-114 SpecioTypeDate p110
+  7   1-7   SpecioRowNumber p105
+  7   9-19  SpecioTypeString p110
+  7  21-28  SpecioTypeString p110
+  7  30-48  SpecioTypeString p110
+  7  50-64  SpecioTypeString p110
+  7  66-73  SpecioTypeFloat p110
+  7  75-83  SpecioTypeString p110
+  7  85-93  SpecioTypeString p110
+  7  95-102 SpecioTypeBoolean p110
+  7 104-114 SpecioTypeDate p110
+  8   1-7   SpecioRowNumber p105
+  8   9-19  SpecioTypeString p110
+  8  21-28  SpecioTypeString p110
+  8  30-48  SpecioTypeString p110
+  8  50-64  SpecioTypeString p110
+  8  66-73  SpecioTypeFloat p110
+  8  75-83  SpecioTypeString p110
+  8  85-93  SpecioTypeString p110
+  8  95-102 SpecioTypeBoolean p110
+  8 104-114 SpecioTypeDate p110
+  9   1-7   SpecioRowNumber p105
+  9   9-19  SpecioTypeString p110
+  9  21-28  SpecioTypeString p110
+  9  30-48  SpecioTypeString p110
+  9  50-64  SpecioTypeString p110
+  9  66-75  SpecioTypeFloat p110
+  9  72-75  SpecioTruncated p115
+  9  77-85  SpecioTypeString p110
+  9  87-95  SpecioTypeString p110
+  9  97-104 SpecioTypeBoolean p110
+  9 106-116 SpecioTypeDate p110
+ 10   1-7   SpecioRowNumber p105
+ 10   9-19  SpecioTypeString p110
+ 10  21-28  SpecioTypeString p110
+ 10  30-48  SpecioTypeString p110
+ 10  50-64  SpecioTypeString p110
+ 10  66-73  SpecioTypeFloat p110
+ 10  75-83  SpecioTypeString p110
+ 10  85-93  SpecioTypeString p110
+ 10  95-102 SpecioTypeBoolean p110
+ 10 104-114 SpecioTypeDate p110
+ 11   1-7   SpecioRowNumber p105
+ 11   9-19  SpecioTypeString p110
+ 11  21-28  SpecioTypeString p110
+ 11  30-48  SpecioTypeString p110
+ 11  50-64  SpecioTypeString p110
+ 11  66-73  SpecioTypeFloat p110
+ 11  75-83  SpecioTypeString p110
+ 11  85-93  SpecioTypeString p110
+ 11  95-102 SpecioTypeBoolean p110
+ 11 104-114 SpecioTypeDate p110
+ 12   1-7   SpecioRowNumber p105
+ 12   9-19  SpecioTypeString p110
+ 12  21-28  SpecioTypeString p110
+ 12  30-48  SpecioTypeString p110
+ 12  50-64  SpecioTypeString p110
+ 12  66-73  SpecioTypeFloat p110
+ 12  75-83  SpecioTypeString p110
+ 12  85-93  SpecioTypeString p110
+ 12  95-102 SpecioTypeBoolean p110
+ 12 104-114 SpecioTypeDate p110
+ 13   1-7   SpecioRowNumber p105
+ 13   9-19  SpecioTypeString p110
+ 13  21-28  SpecioTypeString p110
+ 13  30-48  SpecioTypeString p110
+ 13  50-64  SpecioTypeString p110
+ 13  66-73  SpecioTypeFloat p110
+ 13  75-83  SpecioTypeString p110
+ 13  85-93  SpecioTypeString p110
+ 13  95-102 SpecioTypeBoolean p110
+ 13 104-114 SpecioTypeDate p110
+ 14   1-7   SpecioRowNumber p105
+ 14   9-19  SpecioTypeString p110
+ 14  21-28  SpecioTypeString p110
+ 14  30-48  SpecioTypeString p110
+ 14  50-64  SpecioTypeString p110
+ 14  66-73  SpecioTypeFloat p110
+ 14  75-83  SpecioTypeString p110
+ 14  85-93  SpecioTypeString p110
+ 14  95-102 SpecioTypeBoolean p110
+ 14 104-114 SpecioTypeDate p110
+ 15   1-7   SpecioRowNumber p105
+ 15   9-19  SpecioTypeString p110
+ 15  21-28  SpecioTypeString p110
+ 15  30-48  SpecioTypeString p110
+ 15  50-64  SpecioTypeString p110
+ 15  66-75  SpecioTypeFloat p110
+ 15  72-75  SpecioTruncated p115
+ 15  77-85  SpecioTypeString p110
+ 15  87-95  SpecioTypeString p110
+ 15  97-104 SpecioTypeBoolean p110
+ 15 106-116 SpecioTypeDate p110
+ 16   1-7   SpecioRowNumber p105
+ 16   9-19  SpecioTypeString p110
+ 16  21-28  SpecioTypeString p110
+ 16  30-48  SpecioTypeString p110
+ 16  50-64  SpecioTypeString p110
+ 16  66-73  SpecioTypeFloat p110
+ 16  75-83  SpecioTypeString p110
+ 16  85-93  SpecioTypeString p110
+ 16  95-102 SpecioTypeBoolean p110
+ 16 104-114 SpecioTypeDate p110
+ 17   1-7   SpecioRowNumber p105
+ 17   9-19  SpecioTypeString p110
+ 17  21-28  SpecioTypeString p110
+ 17  30-48  SpecioTypeString p110
+ 17  50-64  SpecioTypeString p110
+ 17  66-73  SpecioTypeFloat p110
+ 17  75-83  SpecioTypeString p110
+ 17  85-93  SpecioTypeString p110
+ 17  95-102 SpecioTypeBoolean p110
+ 17 104-114 SpecioTypeDate p110
+ 18   1-7   SpecioRowNumber p105
+ 18   9-19  SpecioTypeString p110
+ 18  21-28  SpecioTypeString p110
+ 18  30-48  SpecioTypeString p110
+ 18  50-64  SpecioTypeString p110
+ 18  66-73  SpecioTypeFloat p110
+ 18  75-83  SpecioTypeString p110
+ 18  85-93  SpecioTypeString p110
+ 18  95-102 SpecioTypeBoolean p110
+ 18 104-114 SpecioTypeDate p110
+ 19   1-7   SpecioRowNumber p105
+ 19   9-19  SpecioTypeString p110
+ 19  21-28  SpecioTypeString p110
+ 19  30-48  SpecioTypeString p110
+ 19  50-64  SpecioTypeString p110
+ 19  66-73  SpecioTypeFloat p110
+ 19  75-83  SpecioTypeString p110
+ 19  85-93  SpecioTypeString p110
+ 19  95-102 SpecioTypeBoolean p110
+ 19 104-114 SpecioTypeDate p110
+ 20   1-7   SpecioRowNumber p105
+ 20   9-19  SpecioTypeString p110
+ 20  21-28  SpecioTypeString p110
+ 20  30-48  SpecioTypeString p110
+ 20  50-64  SpecioTypeString p110
+ 20  66-73  SpecioTypeFloat p110
+ 20  75-83  SpecioTypeString p110
+ 20  85-93  SpecioTypeString p110
+ 20  95-102 SpecioTypeBoolean p110
+ 20 104-114 SpecioTypeDate p110
+ 21   1-7   SpecioRowNumber p105
+ 21   9-19  SpecioTypeString p110
+ 21  21-28  SpecioTypeString p110
+ 21  30-48  SpecioTypeString p110
+ 21  50-64  SpecioTypeString p110
+ 21  66-75  SpecioTypeFloat p110
+ 21  72-75  SpecioTruncated p115
+ 21  77-85  SpecioTypeString p110
+ 21  87-95  SpecioTypeString p110
+ 21  97-104 SpecioTypeBoolean p110
+ 21 106-116 SpecioTypeDate p110
+ 22   1-7   SpecioRowNumber p105
+ 22   9-19  SpecioTypeString p110
+ 22  21-28  SpecioTypeString p110
+ 22  30-48  SpecioTypeString p110
+ 22  50-64  SpecioTypeString p110
+ 22  66-73  SpecioTypeFloat p110
+ 22  75-83  SpecioTypeString p110
+ 22  85-93  SpecioTypeString p110
+ 22  95-102 SpecioTypeBoolean p110
+ 22 104-114 SpecioTypeDate p110
+ 23   1-7   SpecioRowNumber p105
+ 23   9-19  SpecioTypeString p110
+ 23  21-28  SpecioTypeString p110
+ 23  30-48  SpecioTypeString p110
+ 23  50-64  SpecioTypeString p110
+ 23  66-73  SpecioTypeFloat p110
+ 23  75-83  SpecioTypeString p110
+ 23  85-93  SpecioTypeString p110
+ 23  95-102 SpecioTypeBoolean p110
+ 23 104-114 SpecioTypeDate p110
+ 24   0-114 SpecioRowActive p90
+ 24   1-7   SpecioRowNumber p105
+ 24   9-19  SpecioTypeString p110
+ 24   9-19  SpecioCellActive p150
+ 24  21-28  SpecioTypeString p110
+ 24  30-48  SpecioTypeString p110
+ 24  50-64  SpecioTypeString p110
+ 24  66-73  SpecioTypeFloat p110
+ 24  75-83  SpecioTypeString p110
+ 24  85-93  SpecioTypeString p110
+ 24  95-102 SpecioTypeBoolean p110
+ 24 104-114 SpecioTypeDate p110
+ 25   0-357 SpecioSeparator p100
+ 26   0-61  SpecioStatus p110
+ 27   1-2   SpecioHintKey p110
+ 27   2-9   SpecioHintDesc p110
+ 27  11-12  SpecioHintKey p110
+ 27  12-19  SpecioHintDesc p110
+ 27  21-22  SpecioHintKey p110
+ 27  22-27  SpecioHintDesc p110
+ 27  29-34  SpecioHintKey p110
+ 27  34-42  SpecioHintDesc p110
+ 27  44-45  SpecioHintKey p110
+ 27  45-52  SpecioHintDesc p110
+ 27  54-55  SpecioHintKey p110
+ 27  55-60  SpecioHintDesc p110
+ 27  62-64  SpecioHintKey p110
+ 27  64-71  SpecioHintDesc p110
+ 27  73-74  SpecioHintKey p110
+ 27  74-79  SpecioHintDesc p110
+-- cursor --
+line 24 col 9  topline 1 leftcol 0
