@@ -67,7 +67,7 @@ end
 local function wait_idle(view, pred, what)
   h.assert.truthy(
     vim.wait(5000, function()
-      return next(view.in_flight_pages) == nil and pred()
+      return view.pages:is_idle() and pred()
     end, 10),
     "timed out waiting for " .. what
   )

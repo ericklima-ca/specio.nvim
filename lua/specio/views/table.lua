@@ -1,8 +1,10 @@
+local axis = require("specio.ui.grid.axis")
 local config = require("specio.config")
 local help_ui = require("specio.ui.help")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
+local pages_mod = require("specio.ui.grid.pages")
 local picker = require("specio.ui.picker")
 local protocol = require("specio.core.protocol")
 local text = require("specio.utils.text")
@@ -44,11 +46,13 @@ function M.new(session)
     search_total = 0,
     search_truncated = false,
     current_match_idx = nil,
-    -- Bounded LRU page cache keyed by page_idx (0-based, PAGE_SIZE rows each)
+    -- Bounded page cache: PAGE_SIZE-row pages x 500-column windows
     cache_rev_key = "",
-    page_cache = {},
-    page_order = {},
-    in_flight_pages = {},
+    pages = pages_mod.new({
+      page_size = PAGE_SIZE,
+      window = COL_WINDOW,
+      max_pages = MAX_CACHED_PAGES,
+    }),
     -- UI state
     loading_message = nil,
     error_message = nil,
@@ -124,9 +128,7 @@ function TableView:total_row_count()
 end
 
 function TableView:invalidate_cache()
-  self.page_cache = {}
-  self.page_order = {}
-  self.in_flight_pages = {}
+  self.pages:clear()
   self.cache_rev_key = string.format(
     "%d:%d",
     self.session.source_revision or 0,
@@ -153,63 +155,33 @@ function TableView:_layout_metrics()
   return body_h, win_w, header_lines, footer_lines
 end
 
-function TableView:clamp_cursor()
-  local rows = self:row_count()
-  local vis_cols = self:visible_columns()
-
-  if rows == 0 then
-    self.cursor_row = 0
-    self.row_offset = 0
-  else
-    self.cursor_row = math.max(0, math.min(rows - 1, self.cursor_row))
-    local body_h = self:_layout_metrics()
-    if self.cursor_row < self.row_offset then
-      self.row_offset = self.cursor_row
-    elseif self.cursor_row >= self.row_offset + body_h then
-      self.row_offset = self.cursor_row - body_h + 1
-    end
-    self.row_offset = math.max(0, math.min(math.max(0, rows - body_h), self.row_offset))
+---@param vis_cols? integer[] visible actual column indices; computed when omitted
+---@param win_w? integer window width, when the caller already has it
+---@return specio.grid.Axis the visible columns in display order
+function TableView:_col_axis(vis_cols, win_w)
+  vis_cols = vis_cols or self:visible_columns()
+  local cfg = config.get()
+  if not win_w then
+    win_w = select(2, self:_layout_metrics())
   end
-
-  if #vis_cols == 0 then
-    self.cursor_vis_col = 0
-    self.vis_col_offset = 0
-  else
-    self.cursor_vis_col = math.max(0, math.min(#vis_cols - 1, self.cursor_vis_col))
-    if self.cursor_vis_col < self.vis_col_offset then
-      self.vis_col_offset = self.cursor_vis_col
-    end
-    -- Ensure cursor_vis_col fits within current window width starting from vis_col_offset
-    self:_ensure_cursor_col_visible(vis_cols)
-  end
+  return {
+    count = #vis_cols,
+    size = function(i)
+      return self.col_widths[vis_cols[i + 1]] or cfg.table.min_column_width
+    end,
+    gap = #COL_GAP,
+    avail = math.max(10, win_w - 2 - self:_row_number_width()),
+    min_size = cfg.table.min_column_width,
+  }
 end
 
----@param vis_cols integer[]
-function TableView:_ensure_cursor_col_visible(vis_cols)
-  local _, win_w = self:_layout_metrics()
-  local row_num_w = self:_row_number_width()
-  local avail = math.max(10, win_w - 2 - row_num_w)
-
-  while self.vis_col_offset < self.cursor_vis_col do
-    local used = 0
-    local fits = false
-    for i = self.vis_col_offset + 1, #vis_cols do
-      local col_w = self.col_widths[vis_cols[i]] or 10
-      local need = (i == self.vis_col_offset + 1) and col_w or (#COL_GAP + col_w)
-      if used + need > avail and i > self.vis_col_offset + 1 then
-        break
-      end
-      used = used + need
-      if i - 1 == self.cursor_vis_col then
-        fits = true
-        break
-      end
-    end
-    if fits then
-      break
-    end
-    self.vis_col_offset = self.vis_col_offset + 1
-  end
+function TableView:clamp_cursor()
+  local body_h, win_w = self:_layout_metrics()
+  self.cursor_row, self.row_offset =
+    axis.follow_uniform(self:row_count(), self.cursor_row, self.row_offset, body_h)
+  local cols = self:_col_axis(nil, win_w)
+  self.cursor_vis_col, self.vis_col_offset =
+    axis.follow(cols, self.cursor_vis_col, self.vis_col_offset)
 end
 
 ---@return integer total prefix width reserved for frozen row numbers (0 if disabled)
@@ -226,60 +198,12 @@ end
 ---@param view_row integer
 ---@return table|nil
 function TableView:_get_cached_row(view_row)
-  local page_idx = math.floor(view_row / PAGE_SIZE)
-  local page = self.page_cache[page_idx]
-  if not page then
-    return nil
-  end
-  return page.rows[(view_row - page.row_offset) + 1]
-end
-
----Merge one column window of a viewport response into the cached row page `page_idx`.
----Cells are stored at their 1-based actual column index, whichever window arrives first, so
----`row.cells[actual_col + 1]` is valid for every loaded window.
----@param page_idx integer
----@param page_data table
-function TableView:_put_page(page_idx, page_data)
-  local col_off = page_data.col_offset or 0
-  local page = self.page_cache[page_idx]
-  if not page then
-    page = { row_offset = page_data.row_offset, rows = {}, loaded_windows = {} }
-    self.page_cache[page_idx] = page
-  end
-  for i, row in ipairs(page_data.rows or {}) do
-    local target = page.rows[i]
-    if not target then
-      target = {
-        view_index = row.view_index,
-        record_index = row.record_index,
-        source_line = row.source_line,
-        cells = {},
-      }
-      page.rows[i] = target
-    end
-    for j, cell in ipairs(row.cells or {}) do
-      target.cells[col_off + j] = cell
-    end
-  end
-  page.loaded_windows[math.floor(col_off / COL_WINDOW)] = true
-
-  for i = #self.page_order, 1, -1 do
-    if self.page_order[i] == page_idx then
-      table.remove(self.page_order, i)
-      break
-    end
-  end
-  table.insert(self.page_order, page_idx)
-  while #self.page_order > MAX_CACHED_PAGES do
-    local oldest = table.remove(self.page_order, 1)
-    self.page_cache[oldest] = nil
-  end
+  return self.pages:row(view_row)
 end
 
 ---@return boolean true when the column window holding `actual_col` is cached for `view_row`'s page
 function TableView:_is_window_loaded(view_row, actual_col)
-  local page = self.page_cache[math.floor(view_row / PAGE_SIZE)]
-  return page ~= nil and page.loaded_windows[math.floor(actual_col / COL_WINDOW)] == true
+  return self.pages:is_loaded(view_row, actual_col)
 end
 
 ---@return integer[] sorted column windows holding the columns the viewport can show
@@ -291,7 +215,7 @@ function TableView:_visible_col_windows()
   local last = math.min(#vis, math.max(self.cursor_vis_col + 1, self.vis_col_offset + win_w))
   local seen, windows = {}, {}
   for i = self.vis_col_offset + 1, last do
-    local w = math.floor(vis[i] / COL_WINDOW)
+    local w = self.pages:window_of(vis[i])
     if not seen[w] then
       seen[w] = true
       windows[#windows + 1] = w
@@ -304,25 +228,6 @@ function TableView:_visible_col_windows()
   return windows
 end
 
----Drop cached column windows outside `keep` (a set of window indices). Each page then holds
----only the windows the viewport shows, so horizontal scrolling across a very wide sheet keeps
----memory bounded by the window size, as row paging does for height.
----@param keep table<integer, boolean>
-function TableView:_prune_col_windows(keep)
-  for _, page in pairs(self.page_cache) do
-    for w in pairs(page.loaded_windows) do
-      if not keep[w] then
-        page.loaded_windows[w] = nil
-        for _, row in ipairs(page.rows) do
-          for c = w * COL_WINDOW + 1, (w + 1) * COL_WINDOW do
-            row.cells[c] = nil
-          end
-        end
-      end
-    end
-  end
-end
-
 ---Ensure visible rows + overscan pages are requested asynchronously from `specio-core`.
 function TableView:ensure_viewport_loaded()
   local total = self:row_count()
@@ -333,72 +238,50 @@ function TableView:ensure_viewport_loaded()
 
   local cfg = config.get()
   local body_h = self:_layout_metrics()
-  local overscan = cfg.table.overscan or 20
-  local min_row = math.max(0, self.row_offset - overscan)
-  local max_row = math.min(total - 1, self.row_offset + body_h - 1 + overscan)
-
-  local first_page = math.floor(min_row / PAGE_SIZE)
-  local last_page = math.floor(max_row / PAGE_SIZE)
-
-  local expected_src_rev = self.session.source_revision
-  local expected_view_rev = self.session.view_revision
+  local first_row, last_row =
+    axis.overscan_range(total, self.row_offset, body_h, cfg.table.overscan or 20)
+  local src_rev = self.session.source_revision
+  local view_rev = self.session.view_revision
   local total_cols = (self.session.table_meta and self.session.table_meta.total_cols) or 0
+
   local windows = self:_visible_col_windows()
-  local keep = {}
-  for _, window in ipairs(windows) do
-    keep[window] = true
-  end
-  self:_prune_col_windows(keep)
-
-  for page_idx = first_page, last_page do
-    for _, window in ipairs(windows) do
-      local page = self.page_cache[page_idx]
-      local key = string.format("%d:%d", page_idx, window)
-      if not (page and page.loaded_windows[window]) and not self.in_flight_pages[key] then
-        self.in_flight_pages[key] = true
-        self:_request_page(page_idx, window, total_cols, expected_src_rev, expected_view_rev)
+  self.pages:ensure(first_row, last_row, windows, total_cols, function(req, done)
+    self.session.client:request("table.viewport", {
+      session_id = self.session.session_id,
+      row_offset = req.row_offset,
+      row_limit = req.row_limit,
+      col_offset = req.col_offset,
+      col_limit = req.col_limit,
+      max_cell_chars = cfg.table.max_cell_chars,
+    }, function(err, res)
+      if self.session.closed then
+        return
       end
-    end
-  end
-end
-
----Request one column window of one row page; the response is merged by `_put_page`.
-function TableView:_request_page(page_idx, window, total_cols, src_rev, view_rev)
-  local cfg = config.get()
-  local key = string.format("%d:%d", page_idx, window)
-  local col_offset = window * COL_WINDOW
-  self.session.client:request("table.viewport", {
-    session_id = self.session.session_id,
-    row_offset = page_idx * PAGE_SIZE,
-    row_limit = PAGE_SIZE,
-    col_offset = col_offset,
-    col_limit = math.min(COL_WINDOW, math.max(1, total_cols - col_offset)),
-    max_cell_chars = cfg.table.max_cell_chars,
-  }, function(err, res)
-    self.in_flight_pages[key] = nil
-    if self.session.closed then
-      return
-    end
-    if err then
-      self.error_message = protocol.format_error(err)
-      self:render()
-      return
-    end
-    -- Reject stale responses deterministically via revision numbers!
-    if
-      res.session_id ~= self.session.session_id
-      or res.source_revision ~= src_rev
-      or res.view_revision ~= view_rev
-    then
-      return
-    end
-
-    self.error_message = nil
-    self.session.stale = res.stale == true
-    self:_put_page(page_idx, res)
-    if self.session.active_view == "table" then
-      self:render()
-    end
+      if err then
+        if done(nil) then
+          self.error_message = protocol.format_error(err)
+          self:render()
+        end
+        return
+      end
+      -- Reject stale responses deterministically via revision numbers!
+      if
+        res.session_id ~= self.session.session_id
+        or res.source_revision ~= src_rev
+        or res.view_revision ~= view_rev
+      then
+        done(nil)
+        return
+      end
+      if not done(res) then
+        return
+      end
+      self.error_message = nil
+      self.session.stale = res.stale == true
+      if self.session.active_view == "table" then
+        self:render()
+      end
+    end)
   end)
 end
 
@@ -462,26 +345,16 @@ function TableView:render()
   local row_num_digits = cfg.table.row_numbers
       and math.max(3, #text.format_int(math.max(1, self:total_row_count())))
     or 0
-  local row_num_prefix_w = cfg.table.row_numbers and (row_num_digits + #COL_GAP) or 0
-  local avail_w = math.max(10, win_w - 2 - row_num_prefix_w)
 
   local shown_cols = {} -- list of { vis_idx (0-based), actual_idx (0-based), width, schema }
-  local used_w = 0
-  for i = self.vis_col_offset + 1, #vis_cols do
-    local actual_idx = vis_cols[i]
-    local col_w = self.col_widths[actual_idx] or cfg.table.min_column_width
-    local gap_w = (#shown_cols == 0) and 0 or #COL_GAP
-    if #shown_cols > 0 and used_w + gap_w + col_w > avail_w then
-      break
-    end
-    local fitted_w = math.min(col_w, math.max(cfg.table.min_column_width, avail_w - used_w - gap_w))
+  for _, track in ipairs(axis.visible(self:_col_axis(vis_cols, win_w), self.vis_col_offset)) do
+    local actual_idx = vis_cols[track.index + 1]
     table.insert(shown_cols, {
-      vis_idx = i - 1,
+      vis_idx = track.index,
       actual_idx = actual_idx,
-      width = fitted_w,
+      width = track.size,
       schema = meta.columns[actual_idx + 1],
     })
-    used_w = used_w + gap_w + fitted_w
   end
 
   local lines = {}
@@ -927,42 +800,12 @@ function TableView:scroll_cols_page(direction)
   if #vis == 0 then
     return
   end
-  local _, win_w = self:_layout_metrics()
-  local row_num_w = self:_row_number_width()
-  local avail = math.max(10, win_w - 2 - row_num_w)
-
+  local cols = self:_col_axis(vis)
   if direction > 0 then
-    local used = 0
-    local next_col = self.vis_col_offset
-    for i = self.vis_col_offset + 1, #vis do
-      local col_w = self.col_widths[vis[i]] or 10
-      local need = (i == self.vis_col_offset + 1) and col_w or (#COL_GAP + col_w)
-      if i > self.vis_col_offset + 1 and used + need > avail then
-        next_col = i - 1
-        break
-      end
-      used = used + need
-      next_col = i - 1
-    end
-    if next_col <= self.cursor_vis_col then
-      next_col = math.min(#vis - 1, self.cursor_vis_col + 1)
-    end
-    self.cursor_vis_col = next_col
-    self.vis_col_offset = math.min(next_col, self.vis_col_offset + math.max(1, next_col - self.vis_col_offset))
+    self.cursor_vis_col, self.vis_col_offset =
+      axis.page_forward(cols, self.cursor_vis_col, self.vis_col_offset)
   else
-    local used = 0
-    local prev_col = math.max(0, self.vis_col_offset - 1)
-    for i = self.vis_col_offset, 1, -1 do
-      local col_w = self.col_widths[vis[i]] or 10
-      local need = (i == self.vis_col_offset) and col_w or (#COL_GAP + col_w)
-      if i < self.vis_col_offset and used + need > avail then
-        break
-      end
-      used = used + need
-      prev_col = i - 1
-    end
-    self.vis_col_offset = prev_col
-    self.cursor_vis_col = prev_col
+    self.cursor_vis_col, self.vis_col_offset = axis.page_back(cols, self.vis_col_offset)
   end
 
   self:clamp_cursor()

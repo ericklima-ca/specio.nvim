@@ -343,9 +343,9 @@ layout.
 
 | Concern | Owner |
 |---|---|
-| Sizes per index, hidden, frozen band, scroll offset, cursor visibility, page math | `axis.lua` (pure, Neovim-free tests) |
+| Sizes per index, hidden, frozen band, scroll offset, cursor visibility, overscan range | `axis.lua` (pure, Neovim-free tests) |
 | Cell rectangles, merge spans, region boundaries, logical ↔ physical map (row, col, line, byte, display column) | `layout.lua` |
-| Which pages and column windows to fetch, pinning frozen pages, stale-response rejection | `pages.lua` |
+| Page and window math, which pages and column windows to fetch, pruning off-screen windows, pinning frozen pages, rejecting responses from before a cache clear | `pages.lua` (no I/O: the provider passes a `fetch` function and keeps its own revision checks) |
 | Text placement, alignment, overflow, wrap, clip, boundary columns, overlays | `compose.lua` |
 | Excel coordinates, sheet tabs, formula bar, source unit conversion, presentation mode policy | `views/workbook.lua` (provider) |
 | Column order and visibility, filters and sorts, schema headers, semantic colors | `views/table.lua` (provider) |
@@ -783,6 +783,8 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   (Proposed).
 - **A1.** Render goldens for the current Workbook and Table views.
 - **A2.** Extract `axis.lua` and `pages.lua` and migrate both views to them with no visual change.
+  Hidden tracks, the frozen band and pinned pages are added with the slices that need them
+  (C1, C3), not in A2.
   F1 ships earlier as a standalone fix (§15, Q7), with a regression test on a 600-column sheet;
   A2 carries that test over to the generalized column windows.
 - **A3 (Rust).**

@@ -36,7 +36,7 @@ h.describe("Phase 3: End-to-end XLSX Workbook vertical slice", function()
     h.assert.eq(sess.workbook_meta.active_sheet_name, "Sales")
 
     local wb = sess.views.workbook
-    h.assert.truthy(vim.wait(3000, function() return wb.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return wb.pages:has_page(0) end, 10))
 
     -- Jump directly to formula cell E2 (`=C2*D2`, cached 119880) and inspect
     h.assert.truthy(wb:jump_to_ref("E2"))
@@ -91,7 +91,7 @@ h.describe("Phase 3: End-to-end XLSX Workbook vertical slice", function()
     h.assert.eq(ds_snap.table_meta.total_rows, 7)
 
     local tv = sess.views.table
-    h.assert.truthy(vim.wait(3000, function() return tv.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return tv.pages:has_page(0) end, 10))
     local fres, ferr = wait_cb(function(done)
       tv:set_filters({
         combinator = "and",
@@ -113,7 +113,7 @@ h.describe("Phase 3: End-to-end XLSX Workbook vertical slice", function()
     h.assert.eq(s3.workbook_meta.active_sheet_name, "OffsetSummary")
     h.assert.eq(s3.workbook_meta.sheets[3].range_ref, "C3:F9")
     h.assert.eq(s3.workbook_meta.sheets[3].merged_count, 2)
-    h.assert.truthy(vim.wait(3000, function() return wb.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return wb.pages:has_page(0) end, 10))
 
     -- Jump onto covered merged cell D3 (inside horizontal merge C3:F3) and inspect anchor value
     h.assert.truthy(wb:jump_to_ref("D3"))

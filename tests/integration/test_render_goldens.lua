@@ -71,7 +71,7 @@ end
 ---Wait until every row the view currently shows is cached and no page request is in flight.
 local function settle(view, first_visible_row)
   h.assert.truthy(vim.wait(10000, function()
-    return next(view.in_flight_pages) == nil and view:_get_cached_row(first_visible_row) ~= nil
+    return view.pages:is_idle() and view:_get_cached_row(first_visible_row) ~= nil
   end, 5), "viewport pages did not settle")
 end
 

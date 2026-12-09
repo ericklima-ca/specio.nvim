@@ -43,7 +43,7 @@ end
 
 local function wait_page(wb, page_idx, timeout_ms)
   local ok = vim.wait(timeout_ms or 60000, function()
-    return wb.page_cache[page_idx] ~= nil
+    return wb.pages:has_page(page_idx)
   end, 1)
   assert(ok, "workbook viewport page load timed out")
 end

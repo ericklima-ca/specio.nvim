@@ -33,7 +33,7 @@ h.describe("Navigation enhancements: Shift+Arrows pagination & jump-to-row", fun
     h.assert.eq(err, nil)
 
     local tv = sess.views.table
-    h.assert.truthy(vim.wait(3000, function() return tv.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return tv.pages:has_page(0) end, 10))
 
     -- Page down / up (Shift+Down / Shift+Up handlers)
     tv:scroll_page(1.0)
@@ -142,7 +142,7 @@ h.describe("Phase 2: End-to-end JSON and JSONL vertical slice", function()
     local ok = sess:switch_view("table")
     h.assert.truthy(ok)
     local tv = sess.views.table
-    h.assert.truthy(vim.wait(3000, function() return tv.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return tv.pages:has_page(0) end, 10))
 
     local fres, ferr = wait_cb(function(done)
       tv:set_filters({
@@ -167,7 +167,7 @@ h.describe("Phase 2: End-to-end JSON and JSONL vertical slice", function()
     h.assert.eq(sess.table_meta.ragged_rows, 1) -- 1 malformed line isolated!
 
     local tv = sess.views.table
-    h.assert.truthy(vim.wait(3000, function() return tv.page_cache[0] ~= nil end, 10))
+    h.assert.truthy(vim.wait(3000, function() return tv.pages:has_page(0) end, 10))
 
     -- Focus row 6 (0-based = line 7 upstream timeout with nested `upstream` object) and switch to Tree view!
     tv:jump_to_row(6)

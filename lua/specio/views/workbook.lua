@@ -1,8 +1,10 @@
+local axis = require("specio.ui.grid.axis")
 local config = require("specio.config")
 local help_ui = require("specio.ui.help")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
+local pages_mod = require("specio.ui.grid.pages")
 local protocol = require("specio.core.protocol")
 local text = require("specio.utils.text")
 
@@ -76,10 +78,12 @@ function M.new(session)
     search_total = 0,
     search_truncated = false,
     current_match_idx = nil,
-    -- Bounded LRU page cache for active worksheet
-    page_cache = {},
-    page_order = {},
-    in_flight_pages = {},
+    -- Bounded page cache for the active worksheet: rows x 500-column windows
+    pages = pages_mod.new({
+      page_size = PAGE_SIZE,
+      window = COL_WINDOW,
+      max_pages = MAX_CACHED_PAGES,
+    }),
     columns = {}, -- WorkbookColumnDto[] from viewport
     loading_message = nil,
     error_message = nil,
@@ -96,9 +100,7 @@ function WorkbookView:active_sheet_summary()
 end
 
 function WorkbookView:invalidate_cache()
-  self.page_cache = {}
-  self.page_order = {}
-  self.in_flight_pages = {}
+  self.pages:clear()
   self.columns = {}
 end
 
@@ -173,154 +175,59 @@ function WorkbookView:_col_width(abs_col, suggested)
   return math.max(cfg.table.min_column_width, math.min(cfg.table.max_column_width, w))
 end
 
-function WorkbookView:clamp_cursor()
-  local rows = self:row_count()
-  local cols = self:col_count()
-  local body_h = self:_metrics()
-
-  if rows == 0 then
-    self.cursor_rel_row = 0
-    self.row_offset = 0
-  else
-    self.cursor_rel_row = math.max(0, math.min(rows - 1, self.cursor_rel_row))
-    if self.cursor_rel_row < self.row_offset then
-      self.row_offset = self.cursor_rel_row
-    elseif self.cursor_rel_row >= self.row_offset + body_h then
-      self.row_offset = self.cursor_rel_row - body_h + 1
-    end
-    self.row_offset = math.max(0, math.min(math.max(0, rows - body_h), self.row_offset))
+---@param win_w? integer window width, when the caller already has it
+---@return specio.grid.Axis the active sheet's columns, indexed relative to its used range
+function WorkbookView:_col_axis(win_w)
+  if not win_w then
+    win_w = select(2, self:_metrics())
   end
-
-  if cols == 0 then
-    self.cursor_rel_col = 0
-    self.col_offset = 0
-  else
-    self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col))
-    if self.cursor_rel_col < self.col_offset then
-      self.col_offset = self.cursor_rel_col
-    end
-    self:_ensure_cursor_col_visible()
-  end
-end
-
-function WorkbookView:_ensure_cursor_col_visible()
-  local _, win_w = self:_metrics()
-  local avail = math.max(10, win_w - 2 - self:_row_gutter_width())
   local s = self:active_sheet_summary()
   local start_col = (s and s.start_col) or 0
-  local total_cols = self:col_count()
-
-  while self.col_offset < self.cursor_rel_col do
-    local used = 0
-    local fits = false
-    for c_rel = self.col_offset, total_cols - 1 do
+  return {
+    count = self:col_count(),
+    size = function(c_rel)
       local col_dto = self.columns[c_rel + 1]
-      local w = self:_col_width(start_col + c_rel, col_dto and col_dto.suggested_width or 10)
-      local need = (c_rel == self.col_offset) and w or (#COL_GAP + w)
-      if c_rel > self.col_offset and used + need > avail then
-        break
-      end
-      used = used + need
-      if c_rel == self.cursor_rel_col then
-        fits = true
-        break
-      end
-    end
-    if fits then
-      break
-    end
-    self.col_offset = self.col_offset + 1
-  end
+      return self:_col_width(start_col + c_rel, col_dto and col_dto.suggested_width or 10)
+    end,
+    gap = #COL_GAP,
+    avail = math.max(10, win_w - 2 - self:_row_gutter_width()),
+    min_size = config.get().table.min_column_width,
+  }
 end
 
----Merge one column window of a viewport response into the cached row page `page_idx`.
----Cells and column DTOs are stored at their 1-based relative column index, whichever window
----arrives first, so `row.cells[rel_col + 1]` is valid for every loaded window.
-function WorkbookView:_put_page(page_idx, viewport_data)
-  local col_off = viewport_data.col_offset or 0
-  local page = self.page_cache[page_idx]
-  if not page then
-    page = { row_offset = viewport_data.row_offset, rows = {}, loaded_windows = {} }
-    self.page_cache[page_idx] = page
-  end
-  for i, row in ipairs(viewport_data.rows or {}) do
-    local target = page.rows[i]
-    if not target then
-      target = { abs_row = row.abs_row, excel_row = row.excel_row, cells = {} }
-      page.rows[i] = target
-    end
-    for j, cell in ipairs(row.cells or {}) do
-      target.cells[col_off + j] = cell
-    end
-  end
-  page.loaded_windows[math.floor(col_off / COL_WINDOW)] = true
-  for j, col in ipairs(viewport_data.columns or {}) do
-    self.columns[col_off + j] = col
-  end
-
-  for i = #self.page_order, 1, -1 do
-    if self.page_order[i] == page_idx then
-      table.remove(self.page_order, i)
-      break
-    end
-  end
-  table.insert(self.page_order, page_idx)
-  while #self.page_order > MAX_CACHED_PAGES do
-    local oldest = table.remove(self.page_order, 1)
-    self.page_cache[oldest] = nil
-  end
+function WorkbookView:clamp_cursor()
+  local body_h, win_w = self:_metrics()
+  self.cursor_rel_row, self.row_offset =
+    axis.follow_uniform(self:row_count(), self.cursor_rel_row, self.row_offset, body_h)
+  self.cursor_rel_col, self.col_offset =
+    axis.follow(self:_col_axis(win_w), self.cursor_rel_col, self.col_offset)
 end
 
 function WorkbookView:_get_cached_row(rel_row)
-  local page_idx = math.floor(rel_row / PAGE_SIZE)
-  local page = self.page_cache[page_idx]
-  if not page then
-    return nil
-  end
-  return page.rows[(rel_row - page.row_offset) + 1]
+  return self.pages:row(rel_row)
 end
 
 function WorkbookView:_get_cached_cell(rel_row, rel_col)
-  local row = self:_get_cached_row(rel_row)
-  if not row or not row.cells then
-    return nil
-  end
-  return row.cells[rel_col + 1]
+  return self.pages:cell(rel_row, rel_col)
 end
 
 ---@return boolean true when the column window holding `rel_col` is cached for `rel_row`'s page
 function WorkbookView:_is_window_loaded(rel_row, rel_col)
-  local page = self.page_cache[math.floor(rel_row / PAGE_SIZE)]
-  return page ~= nil and page.loaded_windows[math.floor(rel_col / COL_WINDOW)] == true
+  return self.pages:is_loaded(rel_row, rel_col)
 end
 
----@return integer first_window, integer last_window column windows the viewport can show
+---@return integer[] column windows the viewport can show
 function WorkbookView:_visible_col_windows()
   local _, win_w = self:_metrics()
   -- Every shown column takes at least one terminal cell, so `win_w` columns past `col_offset`
   -- bound the visible range without knowing widths of columns that are not loaded yet.
   local reach = math.max(self.cursor_rel_col, self.col_offset + win_w)
-  local last_col = math.min(self:col_count() - 1, reach)
-  return math.floor(self.col_offset / COL_WINDOW), math.floor(math.max(0, last_col) / COL_WINDOW)
-end
-
----Drop cached column windows outside `keep` (a set of window indices). Each page then holds
----only the windows the viewport shows, so horizontal scrolling across a very wide sheet keeps
----memory bounded by the window size, as row paging does for height.
----@param keep table<integer, boolean>
-function WorkbookView:_prune_col_windows(keep)
-  for _, page in pairs(self.page_cache) do
-    for w in pairs(page.loaded_windows) do
-      if not keep[w] then
-        page.loaded_windows[w] = nil
-        for _, row in ipairs(page.rows) do
-          for c = w * COL_WINDOW + 1, (w + 1) * COL_WINDOW do
-            row.cells[c] = nil
-          end
-        end
-      end
-    end
+  local last_col = math.max(0, math.min(self:col_count() - 1, reach))
+  local windows = {}
+  for w = self.pages:window_of(self.col_offset), self.pages:window_of(last_col) do
+    windows[#windows + 1] = w
   end
+  return windows
 end
 
 function WorkbookView:ensure_viewport_loaded()
@@ -332,70 +239,51 @@ function WorkbookView:ensure_viewport_loaded()
 
   local cfg = config.get()
   local body_h = self:_metrics()
-  local overscan = cfg.table.overscan or 20
-  local min_row = math.max(0, self.row_offset - overscan)
-  local max_row = math.min(total - 1, self.row_offset + body_h - 1 + overscan)
+  local first_row, last_row =
+    axis.overscan_range(total, self.row_offset, body_h, cfg.table.overscan or 20)
+  local src_rev = self.session.source_revision
+  local view_rev = self.session.view_revision
 
-  local first_page = math.floor(min_row / PAGE_SIZE)
-  local last_page = math.floor(max_row / PAGE_SIZE)
-
-  local expected_src_rev = self.session.source_revision
-  local expected_view_rev = self.session.view_revision
-  local total_cols = self:col_count()
-  local first_window, last_window = self:_visible_col_windows()
-  local keep = {}
-  for window = first_window, last_window do
-    keep[window] = true
-  end
-  self:_prune_col_windows(keep)
-
-  for page_idx = first_page, last_page do
-    for window = first_window, last_window do
-      local page = self.page_cache[page_idx]
-      local key = string.format("%d:%d", page_idx, window)
-      if not (page and page.loaded_windows[window]) and not self.in_flight_pages[key] then
-        self.in_flight_pages[key] = true
-        self:_request_page(page_idx, window, total_cols, expected_src_rev, expected_view_rev)
+  local windows = self:_visible_col_windows()
+  self.pages:ensure(first_row, last_row, windows, self:col_count(), function(req, done)
+    self.session.client:request("workbook.viewport", {
+      session_id = self.session.session_id,
+      row_offset = req.row_offset,
+      row_limit = req.row_limit,
+      col_offset = req.col_offset,
+      col_limit = req.col_limit,
+      max_cell_chars = cfg.table.max_cell_chars,
+    }, function(err, res)
+      if self.session.closed then
+        return
       end
-    end
-  end
-end
-
----Request one column window of one row page; the response is merged by `_put_page`.
-function WorkbookView:_request_page(page_idx, window, total_cols, src_rev, view_rev)
-  local cfg = config.get()
-  local key = string.format("%d:%d", page_idx, window)
-  local col_offset = window * COL_WINDOW
-  self.session.client:request("workbook.viewport", {
-    session_id = self.session.session_id,
-    row_offset = page_idx * PAGE_SIZE,
-    row_limit = PAGE_SIZE,
-    col_offset = col_offset,
-    col_limit = math.min(COL_WINDOW, math.max(1, total_cols - col_offset)),
-    max_cell_chars = cfg.table.max_cell_chars,
-  }, function(err, res)
-    self.in_flight_pages[key] = nil
-    if self.session.closed then
-      return
-    end
-    if err then
-      self.error_message = protocol.format_error(err)
-      self:render()
-      return
-    end
-    if
-      res.session_id ~= self.session.session_id
-      or res.source_revision ~= src_rev
-      or res.view_revision ~= view_rev
-    then
-      return
-    end
-    self.error_message = nil
-    self.session.stale = res.stale == true
-    self:_put_page(page_idx, res.viewport)
-    if self.session.active_view == "workbook" then
-      self:render()
-    end
+      if err then
+        if done(nil) then
+          self.error_message = protocol.format_error(err)
+          self:render()
+        end
+        return
+      end
+      if
+        res.session_id ~= self.session.session_id
+        or res.source_revision ~= src_rev
+        or res.view_revision ~= view_rev
+      then
+        done(nil)
+        return
+      end
+      if not done(res.viewport) then
+        return
+      end
+      for j, col in ipairs(res.viewport.columns or {}) do
+        self.columns[(res.viewport.col_offset or 0) + j] = col
+      end
+      self.error_message = nil
+      self.session.stale = res.stale == true
+      if self.session.active_view == "workbook" then
+        self:render()
+      end
+    end)
   end)
 end
 
@@ -557,26 +445,16 @@ function WorkbookView:render()
   local total_cols = self:col_count()
   local start_col = (sheet and sheet.start_col) or 0
   local row_gutter_digits = math.max(4, #tostring((sheet and not sheet.is_empty) and (sheet.end_row + 1) or 1))
-  local avail_w = math.max(10, win_w - 2 - (row_gutter_digits + #COL_GAP))
 
   local shown_cols = {}
-  local used_w = 0
-  for c_rel = self.col_offset, total_cols - 1 do
-    local abs_col = start_col + c_rel
-    local col_dto = self.columns[c_rel + 1]
-    local col_w = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
-    local gap_w = (#shown_cols == 0) and 0 or #COL_GAP
-    if #shown_cols > 0 and used_w + gap_w + col_w > avail_w then
-      break
-    end
-    local fitted_w = math.min(col_w, math.max(cfg.table.min_column_width, avail_w - used_w - gap_w))
+  for _, track in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
+    local abs_col = start_col + track.index
     table.insert(shown_cols, {
-      rel_col = c_rel,
+      rel_col = track.index,
       abs_col = abs_col,
       letters = M.col_letters(abs_col),
-      width = fitted_w,
+      width = track.size,
     })
-    used_w = used_w + gap_w + fitted_w
   end
 
   -- Frozen Excel column header line (TRUE column letters: A, B, C... or C, D, E...)
@@ -894,51 +772,16 @@ function WorkbookView:scroll_page(factor)
 end
 
 function WorkbookView:scroll_cols_page(direction)
-  local total = self:col_count()
-  if total == 0 then
+  if self:col_count() == 0 then
     return
   end
-  local _, win_w = self:_metrics()
-  local avail = math.max(10, win_w - 2 - self:_row_gutter_width())
-  local s = self:active_sheet_summary()
-  local start_col = (s and s.start_col) or 0
-
+  local cols = self:_col_axis()
   if direction > 0 then
-    local used = 0
-    local next_c = self.col_offset
-    for c = self.col_offset, total - 1 do
-      local col_dto = self.columns[c + 1]
-      local w = self:_col_width(start_col + c, col_dto and col_dto.suggested_width or 10)
-      local need = (c == self.col_offset) and w or (#COL_GAP + w)
-      if c > self.col_offset and used + need > avail then
-        next_c = c
-        break
-      end
-      used = used + need
-      next_c = c
-    end
-    if next_c <= self.cursor_rel_col then
-      next_c = math.min(total - 1, self.cursor_rel_col + 1)
-    end
-    self.cursor_rel_col = next_c
-    self.col_offset = math.min(next_c, self.col_offset + math.max(1, next_c - self.col_offset))
+    self.cursor_rel_col, self.col_offset =
+      axis.page_forward(cols, self.cursor_rel_col, self.col_offset)
   else
-    local used = 0
-    local prev_c = math.max(0, self.col_offset - 1)
-    for c = self.col_offset - 1, 0, -1 do
-      local col_dto = self.columns[c + 1]
-      local w = self:_col_width(start_col + c, col_dto and col_dto.suggested_width or 10)
-      local need = (c == self.col_offset - 1) and w or (#COL_GAP + w)
-      if c < self.col_offset - 1 and used + need > avail then
-        break
-      end
-      used = used + need
-      prev_c = c
-    end
-    self.col_offset = prev_c
-    self.cursor_rel_col = prev_c
+    self.cursor_rel_col, self.col_offset = axis.page_back(cols, self.col_offset)
   end
-
   self:clamp_cursor()
   self:render()
   -- Columns past the loaded window(s) may have come into view.

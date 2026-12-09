@@ -49,6 +49,6 @@ h.describe("specio.views.table pure helpers", function()
 
     local view = table_view_mod.new(mock_session)
     view:ensure_viewport_loaded()
-    h.assert.eq(view.page_cache[0], nil, "stale revision response must be discarded")
+    h.assert.eq(view.pages:has_page(0), false, "stale revision response must be discarded")
   end)
 end)

@@ -36,7 +36,7 @@ h.describe("Phase 1: Robustness, security sanitization, and error recovery", fun
 
     local tv = sess.views.table
     local loaded = vim.wait(3000, function()
-      return tv.page_cache[0] ~= nil
+      return tv.pages:has_page(0)
     end, 10)
     h.assert.truthy(loaded)
 

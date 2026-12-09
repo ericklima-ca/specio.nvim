@@ -33,7 +33,7 @@ end
 
 local function wait_page(tv, page_idx, timeout_ms)
   local ok = vim.wait(timeout_ms or 60000, function()
-    return tv.page_cache[page_idx] ~= nil
+    return tv.pages:has_page(page_idx)
   end, 1)
   assert(ok, "viewport page load timed out")
 end

@@ -24,7 +24,7 @@ end
 
 local function wait_page_loaded(tv, page_idx, timeout_ms)
   local ok = vim.wait(timeout_ms or 5000, function()
-    return tv.page_cache[page_idx] ~= nil
+    return tv.pages:has_page(page_idx)
   end, 10)
   h.assert.truthy(ok, "viewport page " .. tostring(page_idx) .. " failed to load")
 end
