@@ -11,6 +11,9 @@ local M = {}
 local NS = vim.api.nvim_create_namespace("specio_workbook_view")
 local PAGE_SIZE = 100
 local MAX_CACHED_PAGES = 20
+-- Columns per viewport request; must not exceed specio-core's MAX_VIEWPORT_COLS (500).
+-- A page caches whole rows, filled one column window at a time.
+local COL_WINDOW = 500
 local COL_GAP = "  "
 
 local WorkbookView = {}
@@ -230,11 +233,31 @@ function WorkbookView:_ensure_cursor_col_visible()
   end
 end
 
+---Merge one column window of a viewport response into the cached row page `page_idx`.
+---Cells and column DTOs are stored at their 1-based relative column index, whichever window
+---arrives first, so `row.cells[rel_col + 1]` is valid for every loaded window.
 function WorkbookView:_put_page(page_idx, viewport_data)
-  self.page_cache[page_idx] = viewport_data
-  if viewport_data.columns and #viewport_data.columns > #self.columns then
-    self.columns = viewport_data.columns
+  local col_off = viewport_data.col_offset or 0
+  local page = self.page_cache[page_idx]
+  if not page then
+    page = { row_offset = viewport_data.row_offset, rows = {}, loaded_windows = {} }
+    self.page_cache[page_idx] = page
   end
+  for i, row in ipairs(viewport_data.rows or {}) do
+    local target = page.rows[i]
+    if not target then
+      target = { abs_row = row.abs_row, excel_row = row.excel_row, cells = {} }
+      page.rows[i] = target
+    end
+    for j, cell in ipairs(row.cells or {}) do
+      target.cells[col_off + j] = cell
+    end
+  end
+  page.loaded_windows[math.floor(col_off / COL_WINDOW)] = true
+  for j, col in ipairs(viewport_data.columns or {}) do
+    self.columns[col_off + j] = col
+  end
+
   for i = #self.page_order, 1, -1 do
     if self.page_order[i] == page_idx then
       table.remove(self.page_order, i)
@@ -265,6 +288,41 @@ function WorkbookView:_get_cached_cell(rel_row, rel_col)
   return row.cells[rel_col + 1]
 end
 
+---@return boolean true when the column window holding `rel_col` is cached for `rel_row`'s page
+function WorkbookView:_is_window_loaded(rel_row, rel_col)
+  local page = self.page_cache[math.floor(rel_row / PAGE_SIZE)]
+  return page ~= nil and page.loaded_windows[math.floor(rel_col / COL_WINDOW)] == true
+end
+
+---@return integer first_window, integer last_window column windows the viewport can show
+function WorkbookView:_visible_col_windows()
+  local _, win_w = self:_metrics()
+  -- Every shown column takes at least one terminal cell, so `win_w` columns past `col_offset`
+  -- bound the visible range without knowing widths of columns that are not loaded yet.
+  local reach = math.max(self.cursor_rel_col, self.col_offset + win_w)
+  local last_col = math.min(self:col_count() - 1, reach)
+  return math.floor(self.col_offset / COL_WINDOW), math.floor(math.max(0, last_col) / COL_WINDOW)
+end
+
+---Drop cached column windows outside `keep` (a set of window indices). Each page then holds
+---only the windows the viewport shows, so horizontal scrolling across a very wide sheet keeps
+---memory bounded by the window size, as row paging does for height.
+---@param keep table<integer, boolean>
+function WorkbookView:_prune_col_windows(keep)
+  for _, page in pairs(self.page_cache) do
+    for w in pairs(page.loaded_windows) do
+      if not keep[w] then
+        page.loaded_windows[w] = nil
+        for _, row in ipairs(page.rows) do
+          for c = w * COL_WINDOW + 1, (w + 1) * COL_WINDOW do
+            row.cells[c] = nil
+          end
+        end
+      end
+    end
+  end
+end
+
 function WorkbookView:ensure_viewport_loaded()
   local total = self:row_count()
   if total == 0 then
@@ -283,44 +341,62 @@ function WorkbookView:ensure_viewport_loaded()
 
   local expected_src_rev = self.session.source_revision
   local expected_view_rev = self.session.view_revision
-  local col_limit = math.min(500, math.max(1, self:col_count()))
+  local total_cols = self:col_count()
+  local first_window, last_window = self:_visible_col_windows()
+  local keep = {}
+  for window = first_window, last_window do
+    keep[window] = true
+  end
+  self:_prune_col_windows(keep)
 
   for page_idx = first_page, last_page do
-    if not self.page_cache[page_idx] and not self.in_flight_pages[page_idx] then
-      self.in_flight_pages[page_idx] = true
-      self.session.client:request("workbook.viewport", {
-        session_id = self.session.session_id,
-        row_offset = page_idx * PAGE_SIZE,
-        row_limit = PAGE_SIZE,
-        col_offset = 0,
-        col_limit = col_limit,
-        max_cell_chars = cfg.table.max_cell_chars,
-      }, function(err, res)
-        self.in_flight_pages[page_idx] = nil
-        if self.session.closed then
-          return
-        end
-        if err then
-          self.error_message = protocol.format_error(err)
-          self:render()
-          return
-        end
-        if
-          res.session_id ~= self.session.session_id
-          or res.source_revision ~= expected_src_rev
-          or res.view_revision ~= expected_view_rev
-        then
-          return
-        end
-        self.error_message = nil
-        self.session.stale = res.stale == true
-        self:_put_page(page_idx, res.viewport)
-        if self.session.active_view == "workbook" then
-          self:render()
-        end
-      end)
+    for window = first_window, last_window do
+      local page = self.page_cache[page_idx]
+      local key = string.format("%d:%d", page_idx, window)
+      if not (page and page.loaded_windows[window]) and not self.in_flight_pages[key] then
+        self.in_flight_pages[key] = true
+        self:_request_page(page_idx, window, total_cols, expected_src_rev, expected_view_rev)
+      end
     end
   end
+end
+
+---Request one column window of one row page; the response is merged by `_put_page`.
+function WorkbookView:_request_page(page_idx, window, total_cols, src_rev, view_rev)
+  local cfg = config.get()
+  local key = string.format("%d:%d", page_idx, window)
+  local col_offset = window * COL_WINDOW
+  self.session.client:request("workbook.viewport", {
+    session_id = self.session.session_id,
+    row_offset = page_idx * PAGE_SIZE,
+    row_limit = PAGE_SIZE,
+    col_offset = col_offset,
+    col_limit = math.min(COL_WINDOW, math.max(1, total_cols - col_offset)),
+    max_cell_chars = cfg.table.max_cell_chars,
+  }, function(err, res)
+    self.in_flight_pages[key] = nil
+    if self.session.closed then
+      return
+    end
+    if err then
+      self.error_message = protocol.format_error(err)
+      self:render()
+      return
+    end
+    if
+      res.session_id ~= self.session.session_id
+      or res.source_revision ~= src_rev
+      or res.view_revision ~= view_rev
+    then
+      return
+    end
+    self.error_message = nil
+    self.session.stale = res.stale == true
+    self:_put_page(page_idx, res.viewport)
+    if self.session.active_view == "workbook" then
+      self:render()
+    end
+  end)
 end
 
 function WorkbookView:selection_bounds_rel()
@@ -593,8 +669,13 @@ function WorkbookView:render()
             local merge = (wc and wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
             local disp = cell.display or ""
             local hl_group = highlights.for_value(kind, disp)
+            local window_pending = wc == nil and not self:_is_window_loaded(rel_row, col.rel_col)
 
-            if kind == "blank" and has_formula and wc.formula_preview then
+            if window_pending then
+              -- This column window has not arrived yet: never present unknown cells as blank.
+              disp = g.ellipsis
+              hl_group = "SpecioLoading"
+            elseif kind == "blank" and has_formula and wc.formula_preview then
               -- Uncached formula cell: display formula clearly in SpecioFormula!
               disp = wc.formula_preview
               hl_group = "SpecioFormula"
@@ -802,6 +883,8 @@ function WorkbookView:move_cols(delta)
   self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col + delta))
   self:clamp_cursor()
   self:render()
+  -- Columns past the loaded window(s) may have come into view.
+  self:ensure_viewport_loaded()
 end
 
 function WorkbookView:scroll_page(factor)
@@ -858,6 +941,8 @@ function WorkbookView:scroll_cols_page(direction)
 
   self:clamp_cursor()
   self:render()
+  -- Columns past the loaded window(s) may have come into view.
+  self:ensure_viewport_loaded()
 end
 
 ---Jump directly to an Excel cell coordinate (`"D5"`) OR 1-based Excel row number (`5`).
@@ -925,6 +1010,8 @@ function WorkbookView:resize_current_column(delta)
   self.col_widths[abs_col] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
   self:clamp_cursor()
   self:render()
+  -- Columns past the loaded window(s) may have come into view.
+  self:ensure_viewport_loaded()
 end
 
 -- === Worksheets ===

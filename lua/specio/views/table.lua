@@ -12,6 +12,9 @@ local M = {}
 local NS = vim.api.nvim_create_namespace("specio_table_view")
 local PAGE_SIZE = 100
 local MAX_CACHED_PAGES = 24
+-- Columns per viewport request; must not exceed specio-core's MAX_VIEWPORT_COLS (500).
+-- A page caches whole rows, filled one column window at a time.
+local COL_WINDOW = 500
 local COL_GAP = "  "
 
 local TableView = {}
@@ -231,10 +234,35 @@ function TableView:_get_cached_row(view_row)
   return page.rows[(view_row - page.row_offset) + 1]
 end
 
+---Merge one column window of a viewport response into the cached row page `page_idx`.
+---Cells are stored at their 1-based actual column index, whichever window arrives first, so
+---`row.cells[actual_col + 1]` is valid for every loaded window.
 ---@param page_idx integer
 ---@param page_data table
 function TableView:_put_page(page_idx, page_data)
-  self.page_cache[page_idx] = page_data
+  local col_off = page_data.col_offset or 0
+  local page = self.page_cache[page_idx]
+  if not page then
+    page = { row_offset = page_data.row_offset, rows = {}, loaded_windows = {} }
+    self.page_cache[page_idx] = page
+  end
+  for i, row in ipairs(page_data.rows or {}) do
+    local target = page.rows[i]
+    if not target then
+      target = {
+        view_index = row.view_index,
+        record_index = row.record_index,
+        source_line = row.source_line,
+        cells = {},
+      }
+      page.rows[i] = target
+    end
+    for j, cell in ipairs(row.cells or {}) do
+      target.cells[col_off + j] = cell
+    end
+  end
+  page.loaded_windows[math.floor(col_off / COL_WINDOW)] = true
+
   for i = #self.page_order, 1, -1 do
     if self.page_order[i] == page_idx then
       table.remove(self.page_order, i)
@@ -245,6 +273,53 @@ function TableView:_put_page(page_idx, page_data)
   while #self.page_order > MAX_CACHED_PAGES do
     local oldest = table.remove(self.page_order, 1)
     self.page_cache[oldest] = nil
+  end
+end
+
+---@return boolean true when the column window holding `actual_col` is cached for `view_row`'s page
+function TableView:_is_window_loaded(view_row, actual_col)
+  local page = self.page_cache[math.floor(view_row / PAGE_SIZE)]
+  return page ~= nil and page.loaded_windows[math.floor(actual_col / COL_WINDOW)] == true
+end
+
+---@return integer[] sorted column windows holding the columns the viewport can show
+function TableView:_visible_col_windows()
+  local vis = self:visible_columns()
+  local _, win_w = self:_layout_metrics()
+  -- Every shown column takes at least one terminal cell, so `win_w` visible columns past
+  -- `vis_col_offset` bound what one render can show.
+  local last = math.min(#vis, math.max(self.cursor_vis_col + 1, self.vis_col_offset + win_w))
+  local seen, windows = {}, {}
+  for i = self.vis_col_offset + 1, last do
+    local w = math.floor(vis[i] / COL_WINDOW)
+    if not seen[w] then
+      seen[w] = true
+      windows[#windows + 1] = w
+    end
+  end
+  if #windows == 0 then
+    windows[1] = 0
+  end
+  table.sort(windows)
+  return windows
+end
+
+---Drop cached column windows outside `keep` (a set of window indices). Each page then holds
+---only the windows the viewport shows, so horizontal scrolling across a very wide sheet keeps
+---memory bounded by the window size, as row paging does for height.
+---@param keep table<integer, boolean>
+function TableView:_prune_col_windows(keep)
+  for _, page in pairs(self.page_cache) do
+    for w in pairs(page.loaded_windows) do
+      if not keep[w] then
+        page.loaded_windows[w] = nil
+        for _, row in ipairs(page.rows) do
+          for c = w * COL_WINDOW + 1, (w + 1) * COL_WINDOW do
+            row.cells[c] = nil
+          end
+        end
+      end
+    end
   end
 end
 
@@ -268,47 +343,63 @@ function TableView:ensure_viewport_loaded()
   local expected_src_rev = self.session.source_revision
   local expected_view_rev = self.session.view_revision
   local total_cols = (self.session.table_meta and self.session.table_meta.total_cols) or 0
-  local col_limit = math.min(500, math.max(1, total_cols))
+  local windows = self:_visible_col_windows()
+  local keep = {}
+  for _, window in ipairs(windows) do
+    keep[window] = true
+  end
+  self:_prune_col_windows(keep)
 
   for page_idx = first_page, last_page do
-    if not self.page_cache[page_idx] and not self.in_flight_pages[page_idx] then
-      self.in_flight_pages[page_idx] = true
-      local start_row = page_idx * PAGE_SIZE
-      self.session.client:request("table.viewport", {
-        session_id = self.session.session_id,
-        row_offset = start_row,
-        row_limit = PAGE_SIZE,
-        col_offset = 0,
-        col_limit = col_limit,
-        max_cell_chars = cfg.table.max_cell_chars,
-      }, function(err, res)
-        self.in_flight_pages[page_idx] = nil
-        if self.session.closed then
-          return
-        end
-        if err then
-          self.error_message = protocol.format_error(err)
-          self:render()
-          return
-        end
-        -- Reject stale responses deterministically via revision numbers!
-        if
-          res.session_id ~= self.session.session_id
-          or res.source_revision ~= expected_src_rev
-          or res.view_revision ~= expected_view_rev
-        then
-          return
-        end
-
-        self.error_message = nil
-        self.session.stale = res.stale == true
-        self:_put_page(page_idx, res)
-        if self.session.active_view == "table" then
-          self:render()
-        end
-      end)
+    for _, window in ipairs(windows) do
+      local page = self.page_cache[page_idx]
+      local key = string.format("%d:%d", page_idx, window)
+      if not (page and page.loaded_windows[window]) and not self.in_flight_pages[key] then
+        self.in_flight_pages[key] = true
+        self:_request_page(page_idx, window, total_cols, expected_src_rev, expected_view_rev)
+      end
     end
   end
+end
+
+---Request one column window of one row page; the response is merged by `_put_page`.
+function TableView:_request_page(page_idx, window, total_cols, src_rev, view_rev)
+  local cfg = config.get()
+  local key = string.format("%d:%d", page_idx, window)
+  local col_offset = window * COL_WINDOW
+  self.session.client:request("table.viewport", {
+    session_id = self.session.session_id,
+    row_offset = page_idx * PAGE_SIZE,
+    row_limit = PAGE_SIZE,
+    col_offset = col_offset,
+    col_limit = math.min(COL_WINDOW, math.max(1, total_cols - col_offset)),
+    max_cell_chars = cfg.table.max_cell_chars,
+  }, function(err, res)
+    self.in_flight_pages[key] = nil
+    if self.session.closed then
+      return
+    end
+    if err then
+      self.error_message = protocol.format_error(err)
+      self:render()
+      return
+    end
+    -- Reject stale responses deterministically via revision numbers!
+    if
+      res.session_id ~= self.session.session_id
+      or res.source_revision ~= src_rev
+      or res.view_revision ~= view_rev
+    then
+      return
+    end
+
+    self.error_message = nil
+    self.session.stale = res.stale == true
+    self:_put_page(page_idx, res)
+    if self.session.active_view == "table" then
+      self:render()
+    end
+  end)
 end
 
 ---Return normalized selection rectangle in view coordinates, or nil.
@@ -563,9 +654,14 @@ function TableView:render()
             local kind = (cell and cell.kind) or "missing"
             local raw_display = (cell and cell.display) or ""
             local cell_trunc = (cell and cell.truncated) == true
+            local window_pending = cell == nil
+              and not self:_is_window_loaded(view_row, col.actual_idx)
 
             local display_str = raw_display
-            if kind == "null" then
+            if window_pending then
+              -- This column window has not arrived yet: never present unknown cells as missing.
+              display_str = g.ellipsis
+            elseif kind == "null" then
               display_str = "null"
             elseif kind == "empty" then
               display_str = g.empty
@@ -595,7 +691,9 @@ function TableView:render()
               and col.vis_idx <= sel.c2
 
             -- Layer highlights cleanly by priority: row < type < match < selection < active cell
-            add_mark(line_idx, cell_start, cell_end, highlights.for_value(kind, display_str), 110)
+            local cell_hl = window_pending and "SpecioLoading"
+              or highlights.for_value(kind, display_str)
+            add_mark(line_idx, cell_start, cell_end, cell_hl, 110)
             if was_trunc and #fitted >= #g.ellipsis then
               add_mark(line_idx, cell_end - #g.ellipsis, cell_end, "SpecioTruncated", 115)
             end
@@ -801,6 +899,7 @@ function TableView:move_cols(delta)
   self.cursor_vis_col = math.max(0, math.min(#vis - 1, self.cursor_vis_col + delta))
   self:clamp_cursor()
   self:render()
+  self:ensure_viewport_loaded()
 end
 
 function TableView:jump_to_vis_col(col_idx)
@@ -811,6 +910,7 @@ function TableView:jump_to_vis_col(col_idx)
   self.cursor_vis_col = math.max(0, math.min(#vis - 1, col_idx))
   self:clamp_cursor()
   self:render()
+  self:ensure_viewport_loaded()
 end
 
 function TableView:scroll_page(factor)
@@ -867,6 +967,7 @@ function TableView:scroll_cols_page(direction)
 
   self:clamp_cursor()
   self:render()
+  self:ensure_viewport_loaded()
 end
 
 function TableView:prompt_goto_row()
@@ -903,6 +1004,7 @@ function TableView:resize_current_column(delta)
   self.col_widths[actual] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
   self:clamp_cursor()
   self:render()
+  self:ensure_viewport_loaded()
 end
 
 function TableView:toggle_column_visibility(actual_col)
@@ -918,6 +1020,7 @@ function TableView:toggle_column_visibility(actual_col)
   end
   self:clamp_cursor()
   self:render()
+  self:ensure_viewport_loaded()
 end
 
 function TableView:move_current_column(delta)
@@ -941,6 +1044,7 @@ function TableView:move_current_column(delta)
     self.cursor_vis_col = target_vis
     self:clamp_cursor()
     self:render()
+    self:ensure_viewport_loaded()
   end
 end
 
