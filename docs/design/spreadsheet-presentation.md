@@ -247,7 +247,7 @@ Delivery A re-measures in `specio-core` itself.
 | Exact font family and size | Ignored for rendering; shown in the Inspector |
 | Pixel-exact widths and heights | Documented conversions (§7.1); the Inspector shows source units |
 | Rotated or stacked text | Rendered horizontally; the Inspector shows the rotation |
-| Gradient and pattern fills | Solid fills exact. Patterns use the pattern foreground color. Gradients are not rendered (Inspector note) |
+| Gradient and pattern fills | Solid fills exact. Patterns use the pattern foreground color, and the Inspector names the pattern. *As built:* gradients are neither drawn nor reported, because calamine reads a gradient fill as no fill |
 | Diagonal borders | Not rendered; the Inspector shows them |
 | Conditional formatting, data bars, icon sets | Not rendered; the sheet status notes "conditional formatting present" |
 | Rich-text runs inside one cell | Rendered with the cell-level style only |
@@ -828,6 +828,52 @@ Techniques:
 The pre-existing memory profile (F4) is out of this roadmap's scope. Delivery D reviews a bounded
 loaded-sheet cache.
 
+### 10.1 Measured at the end of Delivery D (D2)
+
+`eae9a14` (this design, before any rendering change) against `8eadd06` (D2), each in its own
+worktree with a release build: 5 alternating runs of `scripts/bench_xlsx.sh` on the §3 workbook
+and of `scripts/bench_csv.sh`, medians, run ranges in brackets.
+
+| Metric | Baseline | D2 | Budget |
+|---|---|---|---|
+| Open + load "Data", 80×24 | 937.8 ms [793–1285] | 778.4 ms [733–855] | met (−17%) |
+| Open + load "Data", 240×60 | 943.7 ms [774–960] | 830.8 ms [779–833] | met (−12%) |
+| RSS after the large-workbook steps | 640.5 MiB | 568.5 MiB | met (−11%) |
+| "Data" page (100 × 20), semantic request | 174.1 KiB | 186.7 KiB | met (+7%) |
+| "Data" page (100 × 20), source request | — | 208.9 KiB | met (+20%) |
+| "Wide" page, what the view requests | 1515.3 KiB (200 columns) | 483.0 KiB (one 64-column window) | met |
+| Cached move + render, "Wide" 240×60 | 1.817 ms | 2.348 ms | met (1.3×, ≤ 8 ms) |
+| Cached move + render, "Data" 240×60 | 0.238 ms | 0.349 ms | met (≤ 2 ms) |
+| CSV, 1M rows: open / move / filter / sort | 52.0 / 0.293 / 110.9 / 69.7 ms | 55.5 / 0.274 / 118.2 / 78.1 ms | within noise* |
+
+\* No CSV, tabular or sort code in the core changed on this branch. The CSV medians moved by
+−7% to +12% with overlapping ranges (sort: 65.5–82.7 ms before, 68.2–102.1 ms after).
+
+Unbudgeted costs of source view, all below 3 ms:
+
+- cached move on the small "Sales" sheet: 0.167 → 0.399 ms at 80×24, 0.165 → 0.541 ms at
+  240×60;
+- jump to row 50,001 with its page fetch: 0.51 → 2.21 ms;
+- cached move on "Merged" at 240×60: 0.862 → 2.019 ms;
+- warm open of the small workbook: 2.1 → 5.2 ms, one more round trip for the sheet layout.
+
+**Loaded-sheet cache.** specio-core kept every worksheet it loaded. Now the active sheet always
+stays, at most 8 stay loaded, and the inactive ones together hold at most 2,000,000 cells (one
+sheet's cap). The least recently selected go first; surplus sheets go before a new one loads.
+A dropped sheet loads again when selected. Measured with `benchmarks/bench_sheet_memory.lua`
+(RSS after each selection; workbook from `generate_large_xlsx.py --data-sheets 5`):
+
+| Visits | Before | After |
+|---|---|---|
+| Data, Data2, Data3, Data4, Data5 (1M cells each) | 548 → 964 → 1251 → 1537 → 1823 MiB | 548 → 964 → 870 → 1251 → 1251 MiB |
+| then Merged, Data, Data2 | 1825, 1825, 1825 MiB; 10–35 ms each | 609, 992, 1322 MiB; 0.68 s to reload a dropped sheet |
+
+The bound has a cost when a workbook's large sheets together pass the budget by a little. With
+Data (1M cells) and a 2M-cell Wide sheet, visiting Data, Wide, Merged, Data, Wide reloads Data
+and Wide (0.9–1.35 s each). Peak RSS also went from 1,492 to 1,817 MiB: the same cells are held
+at the peak, but the allocator keeps memory from the sheets it freed. Workbooks whose inactive
+sheets fit the budget behave as before.
+
 ## 11. Security and Data Integrity
 
 - The presentation pass runs only after `validate_xlsx_bytes`. Each decompressed part is wrapped
@@ -1005,7 +1051,8 @@ Gate: render budgets.
 **Delivery D: integration and stabilization**
 
 - **D1.** Table view on the shared grid. *Done* (§9, as built).
-- **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache.
+- **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache. *Done*
+  (§10.1): every budget met; loaded sheets bounded; 64-column windows.
 - **D3.** Manual verification across colorschemes and terminals.
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature
   list. ADR-009 is moved to Accepted only once its gates pass.

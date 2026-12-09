@@ -66,3 +66,14 @@ Benchmarks report dataset size, host specifications, cold vs. warm timings, and 
 `bench_xlsx.sh` generates a large styled workbook with `scripts/generate_large_xlsx.py` (requires
 `python3`); set `SPECIO_BENCH_XLSX=/path/to/workbook.xlsx` to reuse an existing file across runs so
 before/after comparisons use identical input.
+
+To see what the bounded loaded-sheet cache keeps, visit the sheets of a workbook with several
+large ones and watch specio-core's RSS after each selection:
+
+```bash
+python3 scripts/generate_large_xlsx.py /tmp/many.xlsx --data-sheets 5
+SPECIO_BENCH_XLSX=/tmp/many.xlsx nvim --headless -u NONE --cmd "set rtp+=." \
+  -c "lua dofile('benchmarks/bench_sheet_memory.lua')"
+```
+
+`SPECIO_BENCH_ORDER=0,3,1` sets the visiting order (0-based sheet indices).
