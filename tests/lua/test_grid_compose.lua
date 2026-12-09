@@ -79,6 +79,38 @@ h.describe("specio.ui.grid.borders", function()
   end)
 end)
 
+h.describe("specio.ui.grid.borders horizontal runs", function()
+  local thin = { style = "thin", color = "#000000" }
+  local double = { style = "double" }
+  local function runs(upper, lower, n)
+    return borders.horizontal_runs(n, function(i)
+      return upper[i]
+    end, function(i)
+      return lower[i]
+    end, function(i)
+      return { s = (i - 1) * 5, e = (i - 1) * 5 + 4 }
+    end)
+  end
+
+  h.it("takes the upper cell's bottom, else the lower cell's top, the heavier on conflict", function()
+    local out = runs({ { border_bottom = thin } }, { { border_top = double } }, 1)
+    h.assert.eq(out, { { s = 0, e = 4, edge = double } })
+    out = runs({ {} }, { { border_top = thin } }, 1)
+    h.assert.eq(out[1].edge, thin)
+    h.assert.eq(runs({ {} }, { {} }, 1), {})
+  end)
+
+  h.it("joins neighbours with the same border into one run across boundaries", function()
+    local b = { border_bottom = thin }
+    local out = runs({ b, b, {}, b }, {}, 4)
+    h.assert.eq(#out, 2)
+    h.assert.eq({ out[1].s, out[1].e }, { 0, 9 })
+    h.assert.eq({ out[2].s, out[2].e }, { 15, 19 })
+    local mixed = runs({ b, { border_bottom = double } }, {}, 2)
+    h.assert.eq(#mixed, 2, "different styles stay apart")
+  end)
+end)
+
 h.describe("specio.ui.grid.compose", function()
   h.it("lays out gutter, edges and cells with byte rects for overlays", function()
     local row = compose.row(spec({ { index = 0, size = 5 }, { index = 2, size = 3 } }, {

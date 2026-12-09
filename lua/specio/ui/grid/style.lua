@@ -247,7 +247,18 @@ function M.resolve(style)
   return attrs
 end
 
-local ATTR_ORDER = { "fg", "bg", "bold", "italic", "underline", "underdouble", "strikethrough" }
+local ATTR_ORDER = {
+  "fg",
+  "bg",
+  "sp",
+  "bold",
+  "italic",
+  "underline",
+  "underdouble",
+  "underdashed",
+  "underdotted",
+  "strikethrough",
+}
 
 local function key_of(attrs)
   local parts = {}
@@ -274,6 +285,9 @@ local function define(name, attrs)
   local spec = {
     fg = attrs.fg,
     bg = attrs.bg,
+    sp = attrs.sp,
+    underdashed = attrs.underdashed,
+    underdotted = attrs.underdotted,
     ctermfg = attrs.fg and M.xterm256(attrs.fg) or nil,
     ctermbg = attrs.bg and M.xterm256(attrs.bg) or nil,
     bold = attrs.bold,
@@ -284,7 +298,7 @@ local function define(name, attrs)
     cterm = {
       bold = attrs.bold,
       italic = attrs.italic,
-      underline = attrs.underline or attrs.underdouble,
+      underline = attrs.underline or attrs.underdouble or attrs.underdashed or attrs.underdotted,
       strikethrough = attrs.strikethrough,
     },
   }
@@ -356,6 +370,25 @@ function M.border_group(color)
     return nil
   end
   return M.group_for({ fg = M.lift(color, M.terminal_bg()) })
+end
+
+---Group for a horizontal source border drawn as an underline (design §7.2): the style picks
+---the underline shape, the border color (lifted like font colors) its color.
+---@param edge table|nil BorderEdge { style, color? }
+---@return string|nil
+function M.underline_group(edge)
+  if not edge or not edge.style then
+    return nil
+  end
+  local attr = require("specio.ui.grid.borders").underline_attr(edge.style)
+  if not attr then
+    return nil
+  end
+  local attrs = { [attr] = true }
+  if parse(edge.color) then
+    attrs.sp = M.lift(edge.color, M.terminal_bg())
+  end
+  return M.group_for(attrs)
 end
 
 ---Group for a fill showing through a boundary column.

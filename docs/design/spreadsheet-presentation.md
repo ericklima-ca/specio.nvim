@@ -892,7 +892,10 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 - **B4.** Wrap, row heights, wrap hints, and the line map. *Done* without wrap hints (§7.4,
   as built). Per-move times stayed within run-to-run noise on the benchmark workbook, which has
   no wrapped cells.
-- **B5.** Horizontal borders as underlines.
+- **B5.** Horizontal borders as underlines. *Done:* `borders.horizontal_runs` joins
+  neighbouring columns with the same border into one underline that spans the boundary
+  columns between them, so ruled tables read as continuous lines. Borders are skipped on a row
+  cut by the window bottom, since its last line is not on screen.
 - **B6.** Formula bar and Inspector presentation section.
 
 Gate: render budgets.

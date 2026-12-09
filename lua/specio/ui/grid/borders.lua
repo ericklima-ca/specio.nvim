@@ -94,6 +94,37 @@ function M.underline_attr(style)
   return "underline"
 end
 
+---Horizontal border runs along one edge between two rows (design §7.2). For each visible
+---column the edge is the upper cell's bottom border, else the lower cell's top border, the
+---heavier when both are set. Neighbouring columns with the same border join into one run, so
+---a ruled table reads as one line across the boundary columns.
+---@param n integer visible columns
+---@param upper fun(i: integer): table|nil style of the cell above the edge in column i
+---@param lower fun(i: integer): table|nil style of the cell below the edge in column i
+---@param rect fun(i: integer): { s: integer, e: integer }|nil bytes to underline in column i
+---@return { s: integer, e: integer, edge: table }[]
+function M.horizontal_runs(n, upper, lower, rect)
+  local runs = {}
+  local cur, cur_key
+  for i = 1, n do
+    local up, down = upper(i), lower(i)
+    local edge = M.resolve(up and up.border_bottom, down and down.border_top)
+    local r = rect(i)
+    local key = edge and r and (edge.style .. "|" .. tostring(edge.color)) or nil
+    if key and key == cur_key then
+      cur.e = r.e
+    else
+      cur, cur_key = nil, nil
+      if key then
+        cur = { s = r.s, e = r.e, edge = edge }
+        cur_key = key
+        runs[#runs + 1] = cur
+      end
+    end
+  end
+  return runs
+end
+
 ---@param unicode boolean
 ---@return string
 function M.gridline_glyph(unicode)

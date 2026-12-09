@@ -456,6 +456,39 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("draws horizontal source borders as underlines without adding lines", function()
+    with_session(nil, function(sess)
+      select(sess, "Borders")
+      local grid_style = require("specio.ui.grid.style")
+      local ns = vim.api.nvim_get_namespaces()[NS]
+      local lines = buf_lines(sess)
+      local function underline_on(row)
+        for i, l in ipairs(lines) do
+          if l:match("^%s+" .. row .. " ") then
+            for _, m in ipairs(vim.api.nvim_buf_get_extmarks(sess.workspace.buf, ns, { i - 1, 0 }, {
+              i - 1,
+              -1,
+            }, { details = true })) do
+              if m[4].priority == 109 then
+                return vim.api.nvim_get_hl(grid_style.namespace(), { name = m[4].hl_group })
+              end
+            end
+            return false
+          end
+        end
+      end
+      h.assert.truthy((underline_on(1) or {}).underline, "B2's top border underlines row 1")
+      h.assert.truthy((underline_on(2) or {}).underline, "and its bottom border row 2")
+      -- The border color (#C00000), lifted for contrast like font colors: still pure red.
+      local sp = (underline_on(2) or {}).sp or 0
+      h.assert.truthy(sp % 0x10000 == 0 and math.floor(sp / 0x10000) >= 0xC0, string.format("%06X", sp))
+      h.assert.truthy((underline_on(8) or {}).underdouble, "double borders")
+      h.assert.truthy((underline_on(12) or {}).underdashed, "dashed borders")
+      h.assert.eq(underline_on(40) or false, false, "no border, no underline")
+      h.assert.matches(lines[6] or "", "^%s+1 │", "no extra lines between rows")
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

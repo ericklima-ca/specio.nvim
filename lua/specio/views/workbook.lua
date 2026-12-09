@@ -461,6 +461,20 @@ function WorkbookView:_get_cached_row(rel_row)
   return self.pages:row(rel_row)
 end
 
+---Source style of a cached cell, or nil (blank, unstyled, padding or not loaded).
+---@param row_dto table|nil
+---@param r integer
+---@param c integer
+---@return table|nil
+function WorkbookView:_style_at(row_dto, r, c)
+  if not row_dto or r < 0 or r >= self:row_count() or c >= self:col_count() then
+    return nil
+  end
+  local wc = row_dto.cells and row_dto.cells[c + 1]
+  local id = wc and tonumber(wc.style_id)
+  return (id and id ~= 0) and self.styles[id] or nil
+end
+
 ---Forget computed row heights and wrapped lines (data, widths or mode changed).
 function WorkbookView:_invalidate_heights()
   self._heights = {}
@@ -1226,6 +1240,22 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   for _, m in ipairs(hmarks) do
     add_mark(hdr_idx, m.s, m.e, m.hl, m.prio)
   end
+  if lay and self:row_count() > 0 then
+    -- A top border on the first visible row underlines the column letters above it.
+    local r0 = self.row_offset
+    local first = self:_get_cached_row(r0)
+    local above = r0 > 0 and self:_get_cached_row(r0 - 1) or nil
+    local runs = borders.horizontal_runs(#cols, function(i)
+      return self:_style_at(above, r0 - 1, cols[i].index)
+    end, function(i)
+      return self:_style_at(first, r0, cols[i].index)
+    end, function(i)
+      return hmarks[i]
+    end)
+    for _, run in ipairs(runs) do
+      add_mark(hdr_idx, run.s, run.e, grid_style.underline_group(run.edge), 109)
+    end
+  end
   table.insert(lines, rule)
   add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
 
@@ -1355,6 +1385,22 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           end
           if is_active_row then
             add_mark(at, 0, #composed.lines[li], "SpecioRowActive", 90)
+          end
+        end
+        if height == self:_row_lines(r) then
+          -- Horizontal source borders: underlines on the row's last line (design §7.2).
+          local last = composed.line_rects[height]
+          local below = (r + 1 < total_rows) and self:_get_cached_row(r + 1) or nil
+          local runs = borders.horizontal_runs(#cols, function(i)
+            return self:_style_at(row_dto, r, cols[i].index)
+          end, function(i)
+            return self:_style_at(below, r + 1, cols[i].index)
+          end, function(i)
+            return last[cols[i].index]
+          end)
+          for _, run in ipairs(runs) do
+            local hl = grid_style.underline_group(run.edge)
+            add_mark(lnum + height - 1, run.s, run.e, hl, 109)
           end
         end
         if is_active_row and active_byte_col == 1 then
