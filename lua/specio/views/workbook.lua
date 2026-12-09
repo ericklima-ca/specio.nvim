@@ -18,8 +18,9 @@ local NS = vim.api.nvim_create_namespace("specio_workbook_view")
 local PAGE_SIZE = 100
 local MAX_CACHED_PAGES = 20
 -- Columns per viewport request; must not exceed specio-core's MAX_VIEWPORT_COLS (500).
--- A page caches whole rows, filled one column window at a time.
-local COL_WINDOW = 500
+-- A page caches whole rows, filled one column window at a time. 64 keeps a page of a wide
+-- sheet small (design §10): source view fetches only the windows its columns fall in.
+local COL_WINDOW = 64
 local COL_GAP = "  "
 
 local WorkbookView = {}
@@ -1130,9 +1131,17 @@ end
 ---@return integer[] column windows the viewport can show
 function WorkbookView:_visible_col_windows()
   local _, win_w = self:_metrics()
-  -- Every shown column takes at least one terminal cell, so `win_w` columns past `col_offset`
-  -- bound the visible range without knowing widths of columns that are not loaded yet.
-  local reach = math.max(self.cursor_rel_col, self.col_offset + win_w)
+  local reach
+  if self:presentation() == "source" and self.sheet_layout then
+    -- Source widths come with the layout, before any cell: fetch just the columns on screen.
+    local tracks = axis.visible(self:_col_axis(win_w), self.col_offset)
+    local last = tracks[#tracks]
+    reach = math.max(self.cursor_rel_col, last and last.index or self.col_offset)
+  else
+    -- Content-fit widths need the cells first. Every shown column takes at least one
+    -- terminal cell, so `win_w` columns past `col_offset` bound the visible range.
+    reach = math.max(self.cursor_rel_col, self.col_offset + win_w)
+  end
   local last_col = math.max(0, math.min(self:col_count() - 1, reach))
   local windows, seen = {}, {}
   local function add(w)

@@ -642,6 +642,14 @@ impl SessionManager {
         };
 
         let target_name = wb.sheet_names[target_idx].clone();
+        if !wb.loaded_sheets.contains_key(&target_idx) {
+            // Make room first, so the peak while loading stays within the active sheet, the
+            // inactive budget and the new sheet.
+            let mut guard = self.sessions.write().expect("sessions write lock poisoned");
+            if let Some(wb_mut) = guard.get_mut(session_id).and_then(|e| e.workbook.as_mut()) {
+                wb_mut.make_room_for_load();
+            }
+        }
         let newly_loaded = if wb.loaded_sheets.contains_key(&target_idx) {
             None
         } else {
@@ -665,10 +673,7 @@ impl SessionManager {
             .workbook
             .as_mut()
             .ok_or_else(|| SpecioError::CapabilityUnsupported("session has no workbook".into()))?;
-        if let Some(ws) = newly_loaded {
-            wb_mut.loaded_sheets.insert(target_idx, ws);
-        }
-        wb_mut.active_sheet = target_idx;
+        wb_mut.select_sheet(target_idx, newly_loaded);
         entry.view_revision += 1;
         Ok(entry.snapshot())
     }

@@ -11,10 +11,11 @@ Sheets:
                   date serials, a long description every 10th row, and a formula column.
   2. "Merged"  -- `--merge-rows` rows x 12 columns where every other row holds 2x2 merged blocks.
   3. "Wide"    -- `--wide-rows` rows x `--wide-cols` columns of short values (horizontal paging).
+  4+. "Data2".. -- `--data-sheets` - 1 more copies of "Data" (memory of many loaded sheets).
 
 Usage:
   python3 scripts/generate_large_xlsx.py OUT.xlsx [--rows 50000] [--cols 20]
-         [--merge-rows 4000] [--wide-rows 2000] [--wide-cols 200]
+         [--merge-rows 4000] [--wide-rows 2000] [--wide-cols 200] [--data-sheets 1]
 """
 import argparse
 import zipfile
@@ -205,6 +206,7 @@ def main():
     ap.add_argument("--merge-rows", type=int, default=4000)
     ap.add_argument("--wide-rows", type=int, default=2000)
     ap.add_argument("--wide-cols", type=int, default=200)
+    ap.add_argument("--data-sheets", type=int, default=1)
     args = ap.parse_args()
 
     sst = SharedStrings()
@@ -213,6 +215,9 @@ def main():
         ("Merged", build_merged_sheet(sst, args.merge_rows)),
         ("Wide", build_wide_sheet(args.wide_rows, args.wide_cols)),
     ]
+    if args.data_sheets > 1:
+        data_xml = sheets[0][1]
+        sheets += [(f"Data{i}", data_xml) for i in range(2, args.data_sheets + 1)]
 
     overrides = "".join(
         f'<Override PartName="/xl/worksheets/sheet{i}.xml" '

@@ -1039,6 +1039,14 @@ impl WorksheetData {
     }
 }
 
+/// Most worksheets kept loaded at once, the active one included.
+pub const MAX_LOADED_SHEETS: usize = 8;
+/// Most populated cells the inactive loaded worksheets may hold together: as many as one sheet
+/// may hold, so a full-size data sheet stays loaded while a summary sheet is viewed. Sheets past
+/// it are dropped and load again when selected; the active sheet is never dropped (design §10,
+/// F4).
+pub const INACTIVE_SHEET_CELL_BUDGET: usize = crate::adapters::xlsx::MAX_POPULATED_CELLS_PER_SHEET;
+
 /// Multi-sheet workbook model with lazy on-demand worksheet loading.
 #[derive(Debug, Clone)]
 pub struct WorkbookDocument {
@@ -1046,6 +1054,8 @@ pub struct WorkbookDocument {
     pub sheet_names: Vec<String>,
     pub active_sheet: usize,
     pub loaded_sheets: HashMap<usize, Arc<WorksheetData>>,
+    /// Loaded sheet indices, least recently selected first.
+    pub sheet_lru: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
     /// Workbook style registry shared by every loaded sheet (ADR-009).
     pub styles: Arc<StyleRegistry>,
@@ -1102,6 +1112,60 @@ impl WorkbookDocument {
 
     pub fn active_worksheet(&self) -> Option<Arc<WorksheetData>> {
         self.loaded_sheets.get(&self.active_sheet).cloned()
+    }
+
+    /// Make `idx` the active sheet, keeping `ws` when it was just loaded, then drop the least
+    /// recently selected inactive sheets past `MAX_LOADED_SHEETS` or the cell budget.
+    /// Returns the dropped indices.
+    pub fn select_sheet(&mut self, idx: usize, ws: Option<Arc<WorksheetData>>) -> Vec<usize> {
+        if let Some(ws) = ws {
+            self.loaded_sheets.insert(idx, ws);
+        }
+        self.active_sheet = idx;
+        self.sheet_lru
+            .retain(|&i| i != idx && self.loaded_sheets.contains_key(&i));
+        self.sheet_lru.push(idx);
+        self.evict_sheets(MAX_LOADED_SHEETS, INACTIVE_SHEET_CELL_BUDGET)
+    }
+
+    /// Before loading a sheet that will become active: drop the least recently selected sheets
+    /// other than the active one until the loaded sheets, which will all be inactive, fit the
+    /// budget and leave room for one more. Returns the dropped indices.
+    pub fn make_room_for_load(&mut self) -> Vec<usize> {
+        self.evict(MAX_LOADED_SHEETS - 1, INACTIVE_SHEET_CELL_BUDGET, true)
+    }
+
+    fn evict_sheets(&mut self, max_sheets: usize, cell_budget: usize) -> Vec<usize> {
+        self.evict(max_sheets, cell_budget, false)
+    }
+
+    /// Drop least recently selected sheets, never the active one, while more than `max_sheets`
+    /// are loaded or the counted cells pass `cell_budget`. The active sheet's cells count only
+    /// when `count_active`.
+    fn evict(&mut self, max_sheets: usize, cell_budget: usize, count_active: bool) -> Vec<usize> {
+        let mut inactive_cells: usize = self
+            .loaded_sheets
+            .iter()
+            .filter(|(i, _)| count_active || **i != self.active_sheet)
+            .map(|(_, ws)| ws.cells.len())
+            .sum();
+        let mut dropped = Vec::new();
+        let mut k = 0;
+        while k < self.sheet_lru.len()
+            && (self.loaded_sheets.len() > max_sheets.max(1) || inactive_cells > cell_budget)
+        {
+            let idx = self.sheet_lru[k];
+            if idx == self.active_sheet {
+                k += 1;
+                continue;
+            }
+            self.sheet_lru.remove(k);
+            if let Some(ws) = self.loaded_sheets.remove(&idx) {
+                inactive_cells -= ws.cells.len();
+                dropped.push(idx);
+            }
+        }
+        dropped
     }
 }
 
@@ -1420,5 +1484,107 @@ mod tests {
         assert_eq!(parse_cell_ref("$C$4"), Some((3, 2)));
         assert_eq!(parse_range_ref("B2:E10"), Some((1, 1, 9, 4)));
         assert_eq!(parse_range_ref("E10:B2"), Some((1, 1, 9, 4)));
+    }
+
+    fn sheet(index: usize, cells: usize) -> Arc<WorksheetData> {
+        let cells = (0..cells)
+            .map(|r| {
+                (
+                    (r, 0),
+                    WorksheetCell {
+                        value: blank_cell(),
+                        formula: None,
+                    },
+                )
+            })
+            .collect();
+        Arc::new(WorksheetData {
+            index,
+            name: format!("S{index}"),
+            is_empty: false,
+            start_row: 0,
+            start_col: 0,
+            end_row: 0,
+            end_col: 0,
+            cells,
+            col_widths: HashMap::new(),
+            merged_regions: Vec::new(),
+            formula_count: 0,
+            layout: SheetLayout::default(),
+            style_runs: StyleRuns::default(),
+            merge_index: MergeIndex::default(),
+            styles: Arc::new(StyleRegistry::default()),
+        })
+    }
+
+    fn workbook(sheets: usize) -> WorkbookDocument {
+        WorkbookDocument {
+            source: DataSource::Buffer {
+                name: "t.xlsx".into(),
+                path: None,
+                bytes: Arc::from(Vec::new()),
+            },
+            sheet_names: (0..sheets).map(|i| format!("S{i}")).collect(),
+            active_sheet: 0,
+            loaded_sheets: HashMap::from([(0, sheet(0, 1))]),
+            sheet_lru: vec![0],
+            diagnostics: Vec::new(),
+            styles: Arc::new(StyleRegistry::default()),
+            sheet_visibility: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn keeps_at_most_max_loaded_sheets_dropping_the_least_recent() {
+        let mut wb = workbook(MAX_LOADED_SHEETS + 2);
+        for i in 1..MAX_LOADED_SHEETS {
+            assert!(wb.select_sheet(i, Some(sheet(i, 1))).is_empty());
+        }
+        // Back to sheet 0: it becomes the most recent, so sheet 1 goes first.
+        assert!(wb.select_sheet(0, None).is_empty());
+        let n = MAX_LOADED_SHEETS;
+        assert_eq!(wb.select_sheet(n, Some(sheet(n, 1))), vec![1]);
+        assert_eq!(wb.select_sheet(n + 1, Some(sheet(n + 1, 1))), vec![2]);
+        assert_eq!(wb.loaded_sheets.len(), MAX_LOADED_SHEETS);
+        assert!(wb.loaded_sheets.contains_key(&0));
+        assert_eq!(wb.active_sheet, n + 1);
+        assert_eq!(wb.metadata().sheets[1].range_ref, "(not loaded)");
+    }
+
+    #[test]
+    fn bounds_the_cells_of_inactive_sheets_but_never_drops_the_active_one() {
+        let big = INACTIVE_SHEET_CELL_BUDGET / 2 + 1;
+        let mut wb = workbook(4);
+        assert!(wb.select_sheet(1, Some(sheet(1, big))).is_empty());
+        // Sheet 1 is now inactive, within the budget.
+        assert!(wb.select_sheet(2, Some(sheet(2, big))).is_empty());
+        // Sheets 1 and 2 together are past it: the least recent go, in order, until within it
+        // (sheet 0 first; reloading a small sheet is cheap).
+        assert_eq!(wb.select_sheet(3, Some(sheet(3, 1))), vec![0, 1]);
+        assert!(wb.loaded_sheets.contains_key(&2));
+        // An active sheet past the budget stays.
+        let mut wb = workbook(2);
+        wb.select_sheet(1, Some(sheet(1, INACTIVE_SHEET_CELL_BUDGET + 5)));
+        assert!(wb.loaded_sheets.contains_key(&1));
+        // Leaving it makes it inactive, and it is dropped.
+        assert_eq!(wb.select_sheet(0, None), vec![1]);
+        assert_eq!(wb.sheet_lru, vec![0]);
+    }
+
+    #[test]
+    fn makes_room_before_a_load_without_dropping_the_active_sheet() {
+        let big = INACTIVE_SHEET_CELL_BUDGET / 2 + 1;
+        let mut wb = workbook(4);
+        wb.select_sheet(1, Some(sheet(1, big)));
+        wb.select_sheet(2, Some(sheet(2, big)));
+        // Sheets 0, 1 and 2 would all be inactive after loading sheet 3: 0 and 1 go now, and
+        // the active sheet 2 stays even though it alone is most of the budget.
+        assert_eq!(wb.make_room_for_load(), vec![0, 1]);
+        assert_eq!(wb.loaded_sheets.len(), 1);
+        assert!(wb.loaded_sheets.contains_key(&2));
+        // Already within: nothing goes.
+        let mut wb = workbook(3);
+        wb.select_sheet(1, Some(sheet(1, 10)));
+        assert!(wb.make_room_for_load().is_empty());
     }
 }

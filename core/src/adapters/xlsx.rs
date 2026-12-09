@@ -95,6 +95,7 @@ pub fn open_xlsx_workbook(source: DataSource, cancel: &CancelToken) -> Result<Wo
         sheet_names,
         active_sheet: 0,
         loaded_sheets,
+        sheet_lru: vec![0],
         diagnostics,
         styles,
         sheet_visibility,
