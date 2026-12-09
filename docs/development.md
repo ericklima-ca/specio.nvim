@@ -42,7 +42,11 @@ test framework dependencies.
 ## Benchmarking
 
 ```bash
-./scripts/bench_csv.sh
+./scripts/bench_csv.sh    # Table view: CSV/TSV open, index, navigation, filter, sort
+./scripts/bench_xlsx.sh   # Workbook view: open, paging, merged/wide sheets, at 80x24 and 240x60
 ```
 
 Benchmarks report dataset size, host specifications, cold vs. warm timings, and memory footprint.
+`bench_xlsx.sh` generates a large styled workbook with `scripts/generate_large_xlsx.py` (requires
+`python3`); set `SPECIO_BENCH_XLSX=/path/to/workbook.xlsx` to reuse an existing file across runs so
+before/after comparisons use identical input.
