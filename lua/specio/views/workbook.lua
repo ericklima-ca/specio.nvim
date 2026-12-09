@@ -96,6 +96,7 @@ function M.new(session)
     layout_gen = 0,
     layout_inflight = false,
     styles = {}, -- registry style id -> PresentationStyle, from viewport responses
+    color_styles = {}, -- "<style id>:<#RRGGBB>" -> style with a number-format [Color]
     presentation_override = nil,
   }, WorkbookView)
 end
@@ -189,6 +190,26 @@ function WorkbookView:_origin()
   end
   local s = self:active_sheet_summary()
   return (s and s.start_row) or 0, (s and s.start_col) or 0
+end
+
+---Locale for number formats: `workbook.locale`, else Neovim's `v:lc_time` (design §15, Q8).
+---@return string
+function WorkbookView:locale()
+  local configured = config.get().workbook.locale
+  if type(configured) == "string" and configured ~= "" then
+    return configured
+  end
+  local lc = vim.v.lc_time
+  return (type(lc) == "string" and lc ~= "") and lc or "C"
+end
+
+local COMMA_DECIMAL = { pt = true, es = true, fr = true, de = true, it = true }
+
+---Decimal mark of the locale, for General numbers (formatted ones come from the core).
+---@return string
+function WorkbookView:_decimal_mark()
+  local lang = self:locale():lower():match("^(%a%a)")
+  return (lang and COMMA_DECIMAL[lang]) and "," or "."
 end
 
 ---@return boolean
@@ -305,6 +326,7 @@ function WorkbookView:reset_for_sheet_change()
   self.error_message = nil
   self.sheet_layout = nil
   self.styles = {}
+  self.color_styles = {}
   self.layout_gen = self.layout_gen + 1
 end
 
@@ -480,6 +502,7 @@ function WorkbookView:ensure_viewport_loaded()
       -- Source layouts address the sheet from A1, so relative offsets are absolute.
       params.abs_row_offset = req.row_offset
       params.abs_col_offset = req.col_offset
+      params.locale = self:locale()
     else
       params.row_offset = req.row_offset
       params.col_offset = req.col_offset
@@ -1018,13 +1041,36 @@ function WorkbookView:_cell_view(row_dto, r, c)
   local kind = cell.kind or "blank"
   local style_id = tonumber(wc.style_id) or 0
   local merge = (wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
+  local style = style_id ~= 0 and self.styles[style_id] or nil
+  local formatted = wc.formatted ~= vim.NIL and wc.formatted or nil
+  local fmt_color = wc.formatted_color ~= vim.NIL and wc.formatted_color or nil
+  if fmt_color then
+    local key = style_id .. ":" .. fmt_color
+    local colored = self.color_styles[key]
+    if not colored then
+      colored = vim.tbl_extend("force", style or {}, { fg = fmt_color })
+      self.color_styles[key] = colored
+    end
+    style = colored
+  end
+  local has_format = style ~= nil and (style.num_fmt_id ~= nil or style.num_fmt ~= nil)
+  if (kind == "date" or kind == "date_time") and not has_format then
+    -- An ISO-looking string with no date format is text in the source.
+    kind = "string"
+  end
+  local numeric = kind == "integer" or kind == "float" or kind == "date" or kind == "date_time"
   local view = {
     kind = kind,
-    text = cell.display or "",
-    style = style_id ~= 0 and self.styles[style_id] or nil,
-    truncated = cell.truncated == true,
-    numeric = kind == "integer" or kind == "float" or kind == "date" or kind == "datetime",
+    text = formatted or cell.display or "",
+    style = style,
+    truncated = formatted == nil and cell.truncated == true,
+    numeric = numeric,
+    -- General numbers adapt to the column width (design §7.3).
+    general = numeric and formatted == nil and not has_format and (kind == "integer" or kind == "float"),
   }
+  if view.general and self._render_decimal == "," then
+    view.text = view.text:gsub("%.", ",")
+  end
   if kind == "blank" then
     view.text = ""
     if wc.has_formula and wc.formula_preview and wc.formula_preview ~= vim.NIL then
@@ -1111,6 +1157,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
 
   local total_rows = self:row_count()
   self._render_counts = { total_rows, self:col_count() }
+  self._render_decimal = self:_decimal_mark()
   local sel = self:selection_bounds_rel()
   local mode = self:presentation()
   local gridlines = mode == "source" and lay.layout.show_grid_lines == true

@@ -229,6 +229,11 @@ coordinates are returned by `table.inspect_cell`.
 - `workbook.select_sheet`: Params `{ "session_id", "sheet_index" | "sheet_name" }`. Loads worksheet
   lazily on demand and returns updated session snapshot.
 - `workbook.viewport`: Params `{ "session_id", "row_offset", "row_limit", "col_offset", "col_limit", "max_cell_chars" }`.
+  - Absolute windows (ADR-009, when `capabilities.presentation_version >= 1`): pass `abs_row_offset` and `abs_col_offset` to address the sheet from `A1`. The legacy offsets are then ignored. An optional `locale` (`"pt_BR.UTF-8"`, `"de-DE"`; at most 64 bytes) turns on number formatting.
+  - Results of absolute windows add `abs_row_offset`, `abs_col_offset`, `extent_rows`, `extent_cols`, `styles` (only the styles this page references, by id) and `merges`.
+  - Rows add `height_pt?`, `custom_height?` and `hidden?`.
+  - Cells add `style_id?`, `formatted?` (the value in its number format, display only) and `formatted_color?` (`#RRGGBB` from a `[Color]` section).
+- `workbook.sheet_layout`: Params `{ "session_id" }`. Returns the active sheet's source layout: `layout` (`show_grid_lines`, `right_to_left`, default widths and heights, `columns`, `pane`, diagnostics), `hidden_rows` (`[[first, last], ...]`), `extent_rows`, `extent_cols`, default font, and style and merge counts. It is synchronous and fails if the sheet is not loaded.
   Returns virtualized rows/columns carrying true original Excel coordinates (`abs_row`, `excel_row`,
   `abs_col`, `letters`, `cell_ref`), cached `ViewportCell`, and formula preview metadata.
 - `workbook.inspect_cell`: Params `{ "session_id", "abs_row", "abs_col" }`. Returns full coordinate

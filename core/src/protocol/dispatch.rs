@@ -462,12 +462,19 @@ impl Dispatcher {
                     let col_limit = p.col_limit.min(MAX_VIEWPORT_COLS);
                     let max_chars = p.max_cell_chars.clamp(8, 4096);
                     let viewport = if p.abs_row_offset.is_some() || p.abs_col_offset.is_some() {
+                        // Tags are short (`pt_BR.UTF-8`); a longer one is ignored.
+                        let locale = p
+                            .locale
+                            .as_deref()
+                            .filter(|t| t.len() <= 64)
+                            .map(crate::models::numfmt::Locale::parse);
                         ws.viewport_abs(
                             p.abs_row_offset.unwrap_or(0),
                             row_limit,
                             p.abs_col_offset.unwrap_or(0),
                             col_limit,
                             max_chars,
+                            locale.as_ref(),
                         )
                     } else {
                         ws.viewport(p.row_offset, row_limit, p.col_offset, col_limit, max_chars)

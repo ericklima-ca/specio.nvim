@@ -1,4 +1,5 @@
 pub mod events;
+pub mod numfmt;
 pub mod presentation;
 pub mod tabular;
 pub mod tree;

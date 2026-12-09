@@ -33,9 +33,8 @@ end
 
 local function open(opts)
   config.reset()
-  if opts then
-    config.setup(opts)
-  end
+  -- A fixed locale keeps number formats independent of the machine running the tests.
+  config.setup(vim.tbl_deep_extend("force", { workbook = { locale = "en_US" } }, opts or {}))
   vim.o.columns = 120
   vim.o.lines = 30
   local sess, err = wait_cb(function(done)
@@ -236,7 +235,7 @@ h.describe("Workbook view: source layouts", function()
       h.assert.matches(row_line(4), "Blocked …│", "an explicit empty string blocks")
       h.assert.matches(row_line(5), "…ght%-aligned text overflows to the left│", "right-aligned spills left")
       h.assert.matches(row_line(6), "Centered text overflows both ways")
-      h.assert.matches(row_line(7), "│#########│", "a number that does not fit shows ###")
+      h.assert.matches(row_line(7), "│1%.235E%+09│", "General shortens a number to fit, as Excel does")
       h.assert.matches(row_line(8), "Stops at…│", "a merged region blocks")
       h.assert.matches(row_line(9), "Blank styled neighbour still allows overflow")
       h.assert.truthy(#lines[4] > 0 and lines[4]:match(" I "), "the grid continues past column D")
@@ -254,7 +253,7 @@ h.describe("Workbook view: source layouts", function()
       copied = wait_cb(function(done)
         wb:yank_selection(done)
       end)
-      h.assert.eq(copied, "1234567890.125", "### is display only")
+      h.assert.eq(copied, "1234567890.125", "the shortened display is display only")
 
       -- A search hit on A1 highlights the whole overflowing text.
       wait_cb(function(done)
@@ -342,6 +341,70 @@ h.describe("Workbook view: source layouts", function()
     vim.o.termguicolors = saved_tgc
     h.assert.eq(grid_style.count(), 0, "closing the last workbook clears the groups")
     h.assert.eq(vim.tbl_isempty(vim.api.nvim_get_hl(grid_style.namespace(), { name = group })), true)
+  end)
+
+  h.it("shows numbers and dates in their number format and the viewer's locale", function()
+    local function rows(sess)
+      local out = {}
+      for _, l in ipairs(buf_lines(sess)) do
+        local n, a, b = l:match("^%s+(%d+) │([^│]*)│([^│]*)│")
+        if n then
+          out[tonumber(n)] = vim.trim(b)
+        end
+      end
+      return out
+    end
+    with_session(nil, function(sess)
+      local wb = select(sess, "NumFmt")
+      local r = rows(sess)
+      h.assert.eq(r[2], "1234.5", "General")
+      h.assert.eq(r[5], "1,234,568")
+      h.assert.eq(r[7], "26%")
+      h.assert.eq(r[10], "8/15/2026", "built-in short date")
+      h.assert.eq(r[12], "6:00 PM")
+      h.assert.eq(r[15], "R$ 1,234.50")
+      h.assert.eq(r[16], "-")
+      h.assert.eq(r[17], "-R$ 42.10")
+      h.assert.truthy(wb:jump_to_ref("B22"))
+      settle(wb)
+      h.assert.eq(rows(sess)[19], "Aug/26")
+      h.assert.truthy(wb:jump_to_ref("B1"))
+      settle(wb)
+      -- [Red] colors the text.
+      local ns = vim.api.nvim_get_namespaces()[NS]
+      local red
+      for i, l in ipairs(buf_lines(sess)) do
+        if l:match("^%s+17 ") then
+          local marks = vim.api.nvim_buf_get_extmarks(sess.workspace.buf, ns, { i - 1, 0 }, { i - 1, -1 }, {
+            details = true,
+          })
+          for _, m in ipairs(marks) do
+            local hl = m[4].hl_group or ""
+            if hl:match("^SpecioSrc_") then
+              local def = vim.api.nvim_get_hl(require("specio.ui.grid.style").namespace(), { name = hl })
+              red = red or def.fg == 0xFF0000
+            end
+          end
+        end
+      end
+      h.assert.truthy(red, "the [Red] section is drawn red")
+      -- Formatting is display only.
+      h.assert.truthy(wb:jump_to_ref("B15"))
+      local copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      h.assert.eq(copied, "1234.5")
+    end)
+    with_session({ workbook = { locale = "pt_BR" } }, function(sess)
+      local wb = select(sess, "NumFmt")
+      local r = rows(sess)
+      h.assert.eq(r[2], "1234,5", "General uses the locale's decimal mark")
+      h.assert.eq(r[10], "15/08/2026")
+      h.assert.eq(r[15], "R$ 1.234,50")
+      h.assert.truthy(wb:jump_to_ref("B22"))
+      settle(wb)
+      h.assert.eq(rows(sess)[19], "ago/26")
+    end)
   end)
 
   h.it("leaves no Specio workspace behind", function()

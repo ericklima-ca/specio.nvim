@@ -297,7 +297,8 @@ Params: `{ session_id, sheet_index? }`. Result (sizes are in source units):
   row height without loading every column (§7.4).
 - `WorkbookViewportCell` gains:
   - `style_id?`;
-  - `formatted?`, the value rendered with its number format when supported;
+  - `formatted?`, the value rendered with its number format when supported, and
+    `formatted_color?` for a `[Color]` section. Both need the `locale` param (B3);
   - `text?`, multiline sanitized text, present only for wrap-enabled cells.
 - `WorkbookViewportData` gains:
   - `styles: { [style_id]: PresentationStyleDto }`, holding only the styles referenced in this
@@ -859,7 +860,12 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   After B1 drew padding past the used range, the small sample sheet at 240×60 cost 2.8 ms per
   move; one shared gridline mark per blank run brought it to 0.56 ms (A4: 0.34 ms). Medians of
   5 interleaved runs against A4: "Merged" 1.21 → 1.48 ms, "Wide" 2.59 → 2.62 ms at 240×60.
-- **B3.** Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,
+- **B3.** *Done:* `core/src/models/numfmt.rs`, with a seeded fuzz test. Lua fits General
+  numbers to the column like Excel (fewer decimals, then scientific, at most 11 characters,
+  then `###`). Values that look like ISO dates but carry no date format were typed as text in
+  the source, so source view treats them as text. Unsupported codes fall back to the stored
+  value: conditions, elapsed time, fractions, system formats and `[ColorN]` palette colors
+  (the text is kept, the color is not). Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,
   sections, `[Color]`, built-in date and time ids 14–22 and 45–47, `@`, quoted and escaped
   literals (`"R$" #,##0.00`), and custom date and time codes built from `d`, `dd`, `m`, `mm`,
   `mmm`, `yy`, `yyyy`, `h`, `hh`, `ss` and `AM/PM` (`dd/mm/yyyy`, `mmm/yy`). Month and day names
@@ -934,5 +940,9 @@ the same day. Only Q4 is still open.
    any other locale falls back to English, and the Inspector shows the locale used. The option
    exists because the system locale is often English on machines whose documents are not
    (for example, `v:lc_time` set to `en_US.UTF-8` when viewing Portuguese or German workbooks).
-   Only names follow the locale: separators and digit grouping come from the format code itself,
-   as in Excel.
+
+   *Correction (B3):* this item originally said that separators and digit grouping come from
+   the format code "as in Excel". That is wrong. Excel stores codes in en-US form and shows
+   them with the system's separators, so pt-BR Excel shows `#,##0.00` as `1.234,50`. Following
+   the locale therefore covers the decimal mark, digit grouping, and the short date used by
+   built-in ids 14 and 22 (`m/d/yyyy` in en-US, `dd/mm/yyyy` in pt-BR, `dd.mm.yyyy` in German).

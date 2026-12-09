@@ -174,9 +174,66 @@ local function spaces(n)
   return sp
 end
 
+---Excel's General number display for `width` cells (at most 11 characters): fewer decimals
+---first, then scientific notation; nil when even that does not fit (the caller shows `###`).
+---@param str string number text, with "." or "," as the decimal mark
+---@param width integer
+---@return string|nil
+function M.general_fit(str, width)
+  local limit = math.min(width, 11)
+  if #str <= limit then
+    return str
+  end
+  local comma = str:find(",", 1, true) ~= nil
+  local x = tonumber((str:gsub(",", ".")))
+  if not x then
+    return nil
+  end
+  local function trim(t)
+    if t:find("%.") then
+      t = t:gsub("0+$", ""):gsub("%.$", "")
+    end
+    return t
+  end
+  local function out(t)
+    return comma and (t:gsub("%.", ",")) or t
+  end
+  local ax = math.abs(x)
+  -- printf rounds halves to even; Excel rounds them away from zero.
+  local function fixed(d)
+    local m = 10 ^ d
+    local r = math.floor(ax * m + 0.5 + 1e-9) / m
+    return string.format("%." .. d .. "f", x < 0 and -r or r)
+  end
+  if ax < 1e11 and (ax >= 1e-4 or ax == 0) then
+    local int_len = #fixed(0)
+    for d = math.max(0, limit - int_len - 1), 0, -1 do
+      local t = trim(fixed(d))
+      if #t <= limit and (tonumber(t) ~= 0 or x == 0) then
+        return out(t)
+      end
+    end
+  end
+  for d = 5, 0, -1 do
+    local m, e = string.format("%." .. d .. "E", x):match("^(.-)E(.*)$")
+    local t = trim(m) .. "E" .. e
+    if #t <= limit then
+      return out(t)
+    end
+  end
+  return nil
+end
+
 local function fit(cell, width, ellipsis, hash_numbers)
   if cell.text == "" and not cell.truncated then
     return spaces(width), false
+  end
+  if hash_numbers and cell.general then
+    local shown = M.general_fit(cell.text, width)
+    if not shown then
+      return string.rep("#", width), false
+    end
+    return spaces(width - #shown) .. shown, false
   end
   local st = cell.style
   if st and st.halign == "fill" and cell.text ~= "" and not cell.numeric then

@@ -471,6 +471,10 @@ pub struct WorkbookViewportParams {
     pub col_limit: usize,
     #[serde(default = "default_max_cell_chars")]
     pub max_cell_chars: usize,
+    /// Locale for number formats in absolute windows (`pt_BR.UTF-8`, `de-DE`; B3). When given,
+    /// cells with a supported number format carry `formatted` text.
+    #[serde(default)]
+    pub locale: Option<String>,
     /// Absolute window origin (ADR-009). When either is present the window is addressed from
     /// `A1` instead of from the used range, and `row_offset`/`col_offset` are ignored.
     #[serde(default)]

@@ -10,6 +10,7 @@ use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 use crate::adapters::delimited::MAX_COLUMNS;
 use crate::adapters::xlsx_layout::SheetVisibility;
 use crate::errors::{Result, SpecioError};
+use crate::models::numfmt::{self, Locale};
 use crate::models::presentation::{
     MergeIndex, MergeRectDto, PresentationStyle, SheetLayout, StyleRegistry, StyleRuns,
 };
@@ -225,6 +226,13 @@ pub struct WorkbookViewportCell {
     /// Registry style id (0 = default); explained by `WorkbookViewportData.styles`.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub style_id: u32,
+    /// The value in its number format (display only; B3). Absent for General, unsupported
+    /// formats and the semantic view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formatted: Option<String>,
+    /// `#RRGGBB` from a `[Color]` section of the number format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formatted_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -515,7 +523,7 @@ impl WorksheetData {
 
         let rows = (self.start_row + clamped_row_off)..(self.start_row + row_end_rel);
         let cols = (self.start_col + clamped_col_off)..(self.start_col + col_end_rel);
-        let mut data = self.build_viewport(rows, cols, max_cell_chars);
+        let mut data = self.build_viewport(rows, cols, max_cell_chars, None);
         data.row_offset = clamped_row_off;
         data.col_offset = clamped_col_off;
         data
@@ -524,6 +532,8 @@ impl WorksheetData {
     /// Build a viewport over absolute coordinates, from `A1` to [`Self::sheet_extent`].
     /// Source presentation (ADR-009) addresses the sheet this way: rows and columns before the
     /// used range, styled blank cells and frozen bands are all reachable.
+    ///
+    /// With `locale`, cells with a supported number format also carry `formatted` text.
     pub fn viewport_abs(
         &self,
         abs_row_offset: usize,
@@ -531,13 +541,14 @@ impl WorksheetData {
         abs_col_offset: usize,
         col_limit: usize,
         max_cell_chars: usize,
+        locale: Option<&Locale>,
     ) -> WorkbookViewportData {
         let (last_row, last_col) = self.sheet_extent();
         let r0 = abs_row_offset.min(last_row + 1);
         let r1 = r0.saturating_add(row_limit).min(last_row + 1);
         let c0 = abs_col_offset.min(last_col + 1);
         let c1 = c0.saturating_add(col_limit).min(last_col + 1);
-        let mut data = self.build_viewport(r0..r1, c0..c1, max_cell_chars);
+        let mut data = self.build_viewport(r0..r1, c0..c1, max_cell_chars, locale);
         data.abs_row_offset = Some(r0);
         data.abs_col_offset = Some(c0);
         data.extent_rows = Some(last_row + 1);
@@ -578,6 +589,7 @@ impl WorksheetData {
         abs_rows: std::ops::Range<usize>,
         abs_cols: std::ops::Range<usize>,
         max_cell_chars: usize,
+        locale: Option<&Locale>,
     ) -> WorkbookViewportData {
         let mut columns = Vec::with_capacity(abs_cols.len());
         for abs_col in abs_cols.clone() {
@@ -631,6 +643,20 @@ impl WorksheetData {
                         styles.insert(style_id, style.clone());
                     }
                 }
+                let (mut formatted, mut formatted_color) = (None, None);
+                if let (Some(loc), Some(entry)) = (locale, self.cells.get(&(abs_row, abs_col))) {
+                    let style = self.styles.get(style_id);
+                    let id = style.and_then(|s| s.num_fmt_id);
+                    let code = style.and_then(|s| s.num_fmt.as_deref());
+                    if id.is_some() || code.is_some() {
+                        if let Some(f) = numfmt::format_cell(&entry.value, id, code, loc) {
+                            // Literals in a format code are workbook text: sanitize like values.
+                            let (clean, _) = sanitize_single_line(&f.text, max_cell_chars);
+                            formatted = Some(clean);
+                            formatted_color = f.color.map(str::to_string);
+                        }
+                    }
+                }
                 row_cells.push(WorkbookViewportCell {
                     abs_col,
                     cell_ref: format_cell_ref(abs_row, abs_col),
@@ -639,6 +665,8 @@ impl WorksheetData {
                     formula_preview,
                     merge,
                     style_id,
+                    formatted,
+                    formatted_color,
                 });
             }
             let spec = self.layout.row_spec(abs_row);

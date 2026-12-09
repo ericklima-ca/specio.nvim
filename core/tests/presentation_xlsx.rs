@@ -80,7 +80,7 @@ fn plain_sheet_has_no_invented_presentation() {
     assert!(ws.layout.columns.is_empty());
     assert!(ws.layout.rows.is_empty());
     assert!(ws.style_runs.is_empty());
-    let vp = ws.viewport_abs(0, 10, 0, 10, 64);
+    let vp = ws.viewport_abs(0, 10, 0, 10, 64, None);
     assert!(
         vp.styles.is_empty(),
         "unformatted sheet must not carry styles"
@@ -209,7 +209,7 @@ fn source_dimensions_are_reported_in_source_units() {
     assert_eq!((tall.height_pt, tall.custom_height), (Some(45.0), true));
     assert_eq!(l.row_spec(2).unwrap().height_pt, Some(0.0));
 
-    let vp = ws.viewport_abs(0, 4, 0, 4, 64);
+    let vp = ws.viewport_abs(0, 4, 0, 4, 64, None);
     assert_eq!(vp.rows[1].height_pt, Some(45.0));
     assert!(vp.rows[1].custom_height);
     assert_eq!(vp.rows[0].height_pt, None);
@@ -263,7 +263,7 @@ fn hidden_rows_and_columns_keep_coordinates() {
     assert!(ws.layout.column_spec(3).unwrap().hidden);
     assert!(ws.layout.column_spec(2).is_none());
     assert_eq!(ws.layout.hidden_row_runs(), (vec![[1, 1], [5, 6]], false));
-    let vp = ws.viewport_abs(0, 8, 0, 6, 64);
+    let vp = ws.viewport_abs(0, 8, 0, 6, 64, None);
     assert!(vp.rows[1].hidden && vp.rows[5].hidden && !vp.rows[4].hidden);
     assert_eq!(
         vp.rows[1].cells[2].cell_ref, "C2",
@@ -286,7 +286,7 @@ fn merges_are_indexed_and_reported_per_window() {
     assert!(ws.merge_info_at(6, 0).is_none());
 
     // A window starting inside A8:B10 still reports the region anchored outside it.
-    let vp = ws.viewport_abs(8, 4, 1, 3, 64);
+    let vp = ws.viewport_abs(8, 4, 1, 3, 64, None);
     assert_eq!(vp.merges.len(), 1);
     let m = &vp.merges[0];
     assert_eq!((m.r1, m.c1, m.r2, m.c2), (7, 0, 9, 1));
@@ -301,7 +301,7 @@ fn absolute_viewport_starts_at_a1_on_offset_sheets() {
     assert_eq!((ws.start_row, ws.start_col), (19, 5));
     let (er, ec) = ws.sheet_extent();
     assert_eq!((er, ec), (199, 25));
-    let vp = ws.viewport_abs(0, 25, 0, 8, 64);
+    let vp = ws.viewport_abs(0, 25, 0, 8, 64, None);
     assert_eq!(vp.abs_row_offset, Some(0));
     assert_eq!(vp.extent_rows, Some(200));
     assert_eq!(vp.extent_cols, Some(26));
@@ -309,7 +309,7 @@ fn absolute_viewport_starts_at_a1_on_offset_sheets() {
     assert_eq!(vp.rows[19].cells[5].cell.display, "starts at F20");
     assert_eq!(vp.columns[0].letters, "A");
     // Offsets past the extent clamp instead of failing.
-    let tail = ws.viewport_abs(10_000, 5, 10_000, 5, 64);
+    let tail = ws.viewport_abs(10_000, 5, 10_000, 5, 64, None);
     assert!(tail.rows.is_empty() && tail.columns.is_empty());
     // The legacy relative viewport is unchanged.
     let legacy = ws.viewport(0, 2, 0, 2, 64);
@@ -356,10 +356,69 @@ fn number_formats_are_carried_but_values_stay_raw() {
 }
 
 #[test]
+fn absolute_viewports_format_numbers_in_the_viewer_locale() {
+    use specio_core::models::numfmt::Locale;
+    let (mgr, id) = open("presentation.xlsx");
+    let ws = sheet(&mgr, &id, "NumFmt");
+    let fmt = |loc: &str| {
+        let vp = ws.viewport_abs(0, 25, 1, 1, 64, Some(&Locale::parse(loc)));
+        let mut out = std::collections::BTreeMap::new();
+        for row in &vp.rows {
+            let c = &row.cells[0];
+            out.insert(
+                c.cell_ref.clone(),
+                (c.formatted.clone(), c.formatted_color.clone()),
+            );
+        }
+        out
+    };
+    let en = fmt("en_US.UTF-8");
+    let get = |m: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+               r: &str| { m.get(r).and_then(|v| v.0.clone()) };
+    assert_eq!(get(&en, "B2"), None, "General is left to the viewer");
+    assert_eq!(get(&en, "B3").as_deref(), Some("1235"));
+    assert_eq!(get(&en, "B4").as_deref(), Some("1234.50"));
+    assert_eq!(get(&en, "B5").as_deref(), Some("1,234,568"));
+    assert_eq!(get(&en, "B6").as_deref(), Some("-1,234,567.89"));
+    assert_eq!(get(&en, "B7").as_deref(), Some("26%"));
+    assert_eq!(get(&en, "B9").as_deref(), Some("1.23E+04"));
+    assert_eq!(
+        get(&en, "B10").as_deref(),
+        Some("8/15/2026"),
+        "id 14 is the short date"
+    );
+    assert_eq!(get(&en, "B11").as_deref(), Some("15-Aug-26"));
+    assert_eq!(get(&en, "B12").as_deref(), Some("6:00 PM"));
+    assert_eq!(get(&en, "B14").as_deref(), Some("text"));
+    assert_eq!(get(&en, "B15").as_deref(), Some("R$ 1,234.50"));
+    assert_eq!(get(&en, "B16").as_deref(), Some("-"));
+    assert_eq!(
+        en.get("B17").map(|v| (v.0.as_deref(), v.1.as_deref())),
+        Some((Some("-R$ 42.10"), Some("#FF0000")))
+    );
+    assert_eq!(get(&en, "B18").as_deref(), Some("15/08/2026"));
+    assert_eq!(get(&en, "B19").as_deref(), Some("Aug/26"));
+    assert_eq!(get(&en, "B21").as_deref(), Some("Saturday, 15 August"));
+    assert_eq!(get(&en, "B22").as_deref(), Some("12:30:00"));
+
+    let pt = fmt("pt_BR");
+    assert_eq!(get(&pt, "B10").as_deref(), Some("15/08/2026"));
+    assert_eq!(get(&pt, "B15").as_deref(), Some("R$ 1.234,50"));
+    assert_eq!(get(&pt, "B19").as_deref(), Some("ago/26"));
+    assert_eq!(get(&pt, "B21").as_deref(), Some("sábado, 15 agosto"));
+
+    // Without a locale (semantic view) nothing is formatted, and stored values never change.
+    let plain = ws.viewport_abs(0, 25, 1, 1, 64, None);
+    assert!(plain.rows.iter().all(|r| r.cells[0].formatted.is_none()));
+    let (r, c) = at("B15");
+    assert_eq!(ws.cells[&(r, c)].value.raw, "1234.5");
+}
+
+#[test]
 fn styles_in_a_viewport_are_limited_to_referenced_ids() {
     let (mgr, id) = open("presentation.xlsx");
     let ws = sheet(&mgr, &id, "Fills");
-    let vp = ws.viewport_abs(0, 2, 0, 1, 64);
+    let vp = ws.viewport_abs(0, 2, 0, 1, 64, None);
     let ids: std::collections::BTreeSet<u32> = vp
         .rows
         .iter()
