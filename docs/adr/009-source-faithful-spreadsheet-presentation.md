@@ -91,8 +91,12 @@ fetching columns beyond 500 (design §2.4, F1).
   namespace, a selection overlay changes the attribute, and closing the last workbook clears the
   group. Dropping `nvim_win_set_hl_ns` fails the test. The fallback is not needed.
 - **G3: met.** "Wide" move at 240×60: 1.98 → 2.35 ms (1.19×), median of 5 interleaved runs (A4).
-- **G4: open.** Waiting for real-world workbooks (design §15, Q4).
-- **G5: met.** Every A1 golden passes unchanged in `semantic`.
+- **G4: open.** Waiting for real-world workbooks (design §15, Q4). Deliveries A–D are built
+  (design §13). A headless sweep over 12 colorschemes, 4 layouts and 4 window sizes passed
+  (design §13.1), but it cannot judge real files or real terminals, which is what G4 asks.
+- **G5: met.** Every A1 golden passes unchanged in `semantic`. D3 later changed one line on
+  purpose in two 40×16 goldens: the worksheet tab bar now scrolls to keep the active tab in view
+  (design §13.1). The rest of each golden is unchanged.
 
 ## Consequences
 

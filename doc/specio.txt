@@ -11,6 +11,7 @@ CONTENTS                                                     *specio-contents*
     6. Public Lua API ..................................... |specio-api|
     7. Health Check ....................................... |specio-health|
     8. Highlight Groups ................................... |specio-highlights|
+    9. Workbook Presentation .............................. |specio-workbook|
 
 ==============================================================================
 1. INTRODUCTION                                                 *specio-intro*
@@ -30,7 +31,10 @@ Currently implemented formats (Phases 0–4 — all MVP formats & views):
 - JSON Lines (`.jsonl`, `.ndjson`) — Table view, per-record Tree view, Event
   Stream view, Raw view
 - Excel Workbooks (`.xlsx`) — Workbook view (formulas, cached values, merged
-  cells, original offset coordinates) and Dataset Mode Table projection
+  cells, original offset coordinates) shown as the author laid it out: column
+  widths, row heights, wrapping, fonts and fills, borders, number formats,
+  frozen panes and hidden rows and columns (see |specio-workbook|); and
+  Dataset Mode Table projection
 - Logs (`.log`) — Event Stream view (static + live follow, severity/text/regex
   filters, multiline stack traces, rotation/truncation handling) and Raw view
 - Unsaved or unnamed Neovim buffers (delimited / JSON / JSONL auto-detected)
@@ -66,6 +70,40 @@ Currently implemented formats (Phases 0–4 — all MVP formats & views):
 :Specio refresh             Re-read the active source from disk.
 :Specio close               Close the active workspace (or all workspaces).
 
+Workbook view only (viewer overrides; the workbook file is never changed,
+and |:Specio-reset-view| undoes them all):
+
+                                                              *:Specio-freeze*
+:Specio freeze [cell]       Freeze the rows above and the columns left of
+                            [cell] (default: the cursor), counted from the
+                            top-left cell on screen, as Excel's Freeze Panes
+                            does. `:Specio freeze B4` with the sheet at A1
+                            freezes rows 1–3 and column A.
+:Specio unfreeze            Remove any freeze, the workbook's own included.
+                                                             *:Specio-autofit*
+:Specio autofit [all]       Fit the active column, or every column on screen,
+                            to the text already loaded (at most 2,000 rows;
+                            the sheet is never scanned), 1 to 255 cells.
+:Specio wrap [on|off|toggle]
+                            Wrap text cells as the workbook says (default in
+                            `source`), or turn wrapping off; `on` also wraps
+                            in `compact`.
+:Specio gridlines [on|off|toggle]
+                            Draw or hide gridlines, whatever the sheet says.
+:Specio hidden [on|off|toggle]
+                            Show or hide the rows and columns the workbook
+                            hides. Shown ones are marked in their headers.
+                                                        *:Specio-presentation*
+:Specio presentation [source|compact|semantic]
+                            Switch presentation (|specio-workbook-modes|);
+                            the cursor stays on its cell. Without an
+                            argument, report the current one.
+                                                          *:Specio-reset-view*
+:Specio reset-view          Drop every viewer override: widths, freezes,
+                            revealed cells, wrapping, gridlines and the
+                            presentation. The workbook's own presentation
+                            comes back.
+
 Planned commands (return clear status messages until implemented):
 :Specio profile             Column profiling (Phase 5).
 :Specio chart               Terminal-native charts (Phase 5).
@@ -92,11 +130,41 @@ Table View:
   `e`                       Export selection or filtered rows (CSV/TSV/JSON)
   `c`                       Column visibility and reordering
   `>` / `<`                 Widen / narrow active column
+  `=` / `g=`                Fit active / on-screen columns to loaded text
   `gd`                      Jump to original source file and line
   `R`                       Switch to Raw view
   `r`                       Refresh source from disk
   `?`                       Contextual help popup
   `q`                       Close workspace
+
+Workbook View:
+  `h`, `j`, `k`, `l`        Move between cells (supports [count]); `j`/`k`
+                            move by row even when a row takes several lines
+  `<S-Up>`, `<S-Down>`      Previous / next page of rows (also `<PageUp>`,
+                            `<PageDown>`); a page is the part below the
+                            frozen rows
+  `<S-Left>`, `<S-Right>`   Previous / next screen of columns
+  `gg`, `G`, `[n]G`         First / last row, or Excel row [n]
+  `go`                      Jump to an Excel cell (e.g. `D5`) or row number
+  `0`, `$`                  First / last column of the used range
+  `]s`, `[s`, `w`           Next / previous worksheet, worksheet picker
+  `<CR>`                    Inspect cell: formula, stored cached value,
+                            number format, style facts
+  `d`                       Project a range into Dataset Mode (Table view)
+  `/`, `n`, `N`             Search values and formulas; next / previous
+  `v` / `<Esc>`             Rectangular range selection / clear
+  `y`, `e`                  Copy cell or range / export (CSV, TSV, JSON)
+  `>` / `<`                 Widen / narrow active column
+  `=` / `g=`                Fit active / on-screen columns to loaded text
+  `zf` / `zF`               Freeze before the cursor / unfreeze
+  `zh`                      Show or hide hidden rows and columns
+  `zw`                      Toggle wrapping
+  `r`, `q`, `?`             Refresh, close, help
+
+Copying, searching, exporting and inspecting use the cells' values, never
+what the screen shows: text overflowing into a neighbour belongs to its own
+cell, a merged region's value to its top-left cell, and a selection over
+hidden rows or columns includes them (the status line says how many).
 
 ==============================================================================
 5. CONFIGURATION                                               *specio-config*
@@ -123,9 +191,29 @@ override defaults:
        min_column_width = 6,
        max_column_width = 40,
        overscan = 20,
+       frozen_columns = 0,     -- keep the first N visible columns on screen
+       gridlines = "none",     -- "none" | "vertical"
+       wrap = false,           -- wrap text cells (up to 8 lines per row)
+     },
+     workbook = {
+       initial_view = "spreadsheet", -- "spreadsheet" | "dataset"
+       show_formula_bar = true,
+       presentation = "source",      -- "source" | "compact" | "semantic"
+       locale = nil,                 -- month/day names, e.g. "pt_BR";
+                                     -- nil follows |v:lc_time|
+       max_row_lines = 8,            -- tallest row, in screen lines
+       reveal_hidden = false,        -- start with hidden cells shown
+     },
+     keymaps = {
+       -- ...the keys listed in |specio-keymaps|, for example:
+       autofit = "=", autofit_all = "g=",
+       freeze = "zf", unfreeze = "zF",
+       toggle_hidden = "zh", toggle_wrap = "zw",
      },
    })
 <
+CSV, TSV and JSON carry no presentation of their own, so Table view never
+invents one; its gridlines, frozen columns and wrapping are viewer options.
 
 ==============================================================================
 6. PUBLIC LUA API                                                 *specio-api*
@@ -157,7 +245,9 @@ override defaults:
 
 Run `:checkhealth specio` to verify Neovim version, platform target,
 `specio-core` discovery, live handshake, protocol compatibility, and enabled
-format adapters.
+format adapters. It also reports whether `specio-core` can send workbook
+layouts (an older build falls back to the `semantic` presentation) and which
+locale month and day names in workbook dates follow.
 
 ==============================================================================
 8. HIGHLIGHT GROUPS                                        *specio-highlights*
@@ -181,5 +271,119 @@ Specio links all `Specio*` highlight groups to standard Neovim groups with
   `SpecioLevelTrace`       `SpecioLevelDebug`      `SpecioLevelInfo`
   `SpecioLevelWarn`        `SpecioLevelError`      `SpecioLevelFatal`
   `SpecioLevelUnknown`
+
+Workbook and grid chrome (viewer elements, never document formatting):
+
+  `SpecioGridLine`         `SpecioGridBorder`      `SpecioFrozenSeparator`
+  `SpecioFrozenEdge`       `SpecioRowHeaderActive` `SpecioColumnHeaderActive`
+  `SpecioCellTruncated`    `SpecioCellContinuation` `SpecioFormulaBar`
+  `SpecioFormula`          `SpecioHidden`          `SpecioSheetActive`
+  `SpecioSheetInactive`    `SpecioSheetHidden`
+
+`SpecioTitle`, `SpecioHeaderActive`, `SpecioKey` and `SpecioFormula` fall back
+to another group (or to bold or italic) when the colorscheme clears the one
+they normally link to, so they never lose their meaning.
+
+Source cell styles (font colors, fills, bold, underlines) are not `Specio*`
+groups: they are generated as `SpecioSrc_N` in a Specio-owned highlight
+namespace bound only to the windows showing a workbook, at most 1,024 of
+them, shared by equal styles and cleared when the last workbook closes.
+
+==============================================================================
+9. WORKBOOK PRESENTATION                                     *specio-workbook*
+
+Workbook view shows a sheet the way its author laid it out, within what a
+terminal can show. What the file does not say is never invented: an
+unformatted sheet stays unformatted, and a row reading "Total" gets no bold
+unless the file makes it bold. The workbook file is never changed.
+
+PRESENTATIONS                                          *specio-workbook-modes*
+
+  `source`    (default) The sheet from A1 with its own column widths, row
+              heights, wrapping, alignment, fonts, fills, borders, gridline
+              setting, number formats, frozen panes, merged regions and
+              hidden rows and columns. Opens where the author left it.
+  `compact`   Source styles, frozen panes, merges and hidden cells, with
+              one screen line per row and no wrapping or gridlines.
+  `semantic`  The type-colored view: cells colored by value type and sized
+              to their content, addressed from the used range.
+
+Set the default with `workbook.presentation`; switch with
+|:Specio-presentation|. A `specio-core` too old for workbook layouts always
+shows `semantic`.
+
+WHAT IS SHOWN                                          *specio-workbook-shown*
+
+Widths     An Excel column width w becomes max(1, round(w - 0.71)) screen
+           columns (the 0.71 is Excel's cell padding); a column without a
+           width takes the sheet default (8). Text never widens a column:
+           use `>`, `=` or |:Specio-autofit| for that.
+Heights    A row height in points becomes round(height / default height)
+           lines, 1 to `workbook.max_row_lines`. A row without a height but
+           with wrapped text grows to fit it. In source view only the
+           columns on screen are loaded (64 at a time), so in a file that
+           stores no row heights a row can grow when sideways scrolling
+           brings a far-off wrapped cell into view; files saved by Excel or
+           LibreOffice store them.
+Text       Aligned as the file says (Excel's general alignment puts text
+           left and numbers right). Text that does not fit runs into
+           neighbours that are known to be empty, never into a formula cell,
+           an empty string, a merged region, a frozen edge or past the
+           window, and never into a cell whose data has not loaded yet.
+           Otherwise it is cut with `…`. Numbers and dates never run over;
+           one that does not fit shows `###`, as in Excel.
+Wrapping   Only cells the file wraps, by word and display width.
+Colors     Font colors and fills as written. A font color on the terminal's
+           own background is lightened or darkened to 3:1 contrast, keeping
+           its hue; the Inspector shows the exact color. Without
+           'termguicolors' colors use the nearest of 256.
+Borders    Vertical borders take the column between cells; horizontal ones
+           are drawn as underlines (dashed, dotted or double where the
+           terminal can). Gridlines follow the sheet's setting.
+Formats    A subset of Excel number formats: decimals, thousands, percent,
+           currency text, dates and times, `[Color]` sections. Month and
+           day names follow `workbook.locale`, else |v:lc_time|: for
+           Portuguese names set `workbook.locale = "pt_BR"` if |v:lc_time|
+           is English. Unsupported codes show the stored value.
+Panes      Frozen rows and columns stay on screen, separated by `┃` and an
+           underline. On a small window the frozen part is limited to what
+           leaves room to scroll (status: "frozen pane reduced"). Jumping to
+           a cell before the frozen origin suspends the freeze ("freeze
+           suspended"). Split, non-frozen panes are shown as one pane.
+Merges     A merged region is drawn as one cell, its text placed by its
+           alignment across the region. Its value belongs to its top-left
+           cell, as copy and search show.
+Hidden     Hidden rows and columns take no space; the headers keep the
+           sheet's letters and numbers (A, C, D when B is hidden). `zh`
+           shows them, marked. Hidden worksheets stay in the tab bar,
+           dimmed and marked "(hidden)".
+
+The formula bar shows the active cell's reference and value, its formula
+with the stored cached result (Specio never recalculates), the value as its
+number format shows it, and the merged region it belongs to. `<CR>` adds the
+style facts: font, colors, fill, borders, alignment, wrapping, format code.
+
+NOT SHOWN OR APPROXIMATED                       *specio-workbook-unsupported*
+
+  Font family and size      Not shown; the Inspector reports them.
+  Exact widths and heights  Converted as above; the Inspector shows the
+                            source units.
+  Rotated or stacked text   Shown horizontally; the Inspector reports it.
+  Pattern fills             Shown solid in the pattern's color.
+  Gradient fills            Not shown and not reported: the reader sees a
+                            gradient as no fill.
+  Diagonal borders          Not shown; the Inspector reports them.
+  Conditional formatting    Not shown; a diagnostic says the sheet has it.
+  Rich text in one cell     Shown with the cell's own style only.
+  Right-to-left sheets      Shown left to right, with a diagnostic.
+  Split panes               Shown as one pane, with a diagnostic.
+  Shrink to fit             Cut with `…`; the Inspector reports it.
+
+MEMORY                                                *specio-workbook-memory*
+
+Worksheets load when first selected. `specio-core` keeps the active sheet,
+at most 8 sheets in all, and inactive sheets holding at most 2,000,000 cells
+together; the least recently selected go first and load again when selected
+(about 0.7 s per million cells).
 
 vim:tw=78:ts=8:ft=help:norl:

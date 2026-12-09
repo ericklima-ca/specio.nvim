@@ -57,6 +57,8 @@
           "workbook.search",
           "workbook.export",
           "workbook.project_dataset",
+          "workbook.sheet_layout",
+          "workbook.presentation",
           "events.viewport",
           "events.inspect",
           "events.set_filter",
@@ -69,10 +71,15 @@
           "raw.viewport",
           "operation.cancel"
         ],
-        "max_message_bytes": 16777216
+        "max_message_bytes": 16777216,
+        "presentation_version": 1
       }
     }
     ```
+- `workbook.presentation` in `operations` is a capability marker, not a method: together with
+  `presentation_version >= 1` it says the core serves source workbook presentation (ADR-009). A
+  client must not send the absolute-window parameters or `workbook.sheet_layout` to a core
+  without it; Specio.nvim then shows the `semantic` presentation.
 - If the requested `protocol_version` is outside `[min_supported_version, max_supported_version]`,
   `specio-core` returns a structured `PROTOCOL_MISMATCH` error without terminating unexpectedly.
 
@@ -225,17 +232,26 @@ coordinates are returned by `table.inspect_cell`.
 ### Workbook Operations (`workbook.*`)
 
 - `workbook.sheets`: Params `{ "session_id" }`. Enumerates worksheets in exact workbook order with
-  lazy-load status and original range bounds.
+  lazy-load status and original range bounds. A sheet summary adds `visibility`
+  (`"hidden"` or `"very_hidden"`) for a tab the workbook hides; it is omitted for visible tabs.
 - `workbook.select_sheet`: Params `{ "session_id", "sheet_index" | "sheet_name" }`. Loads worksheet
   lazily on demand and returns updated session snapshot.
+  - Loaded sheets are bounded: the active sheet always stays loaded, at most 8 sheets stay
+    loaded, and the inactive ones together hold at most 2,000,000 populated cells. The least
+    recently selected are dropped first, so a sheet's `loaded` can turn `false` again; selecting
+    it loads it again.
 - `workbook.viewport`: Params `{ "session_id", "row_offset", "row_limit", "col_offset", "col_limit", "max_cell_chars" }`.
+  Returns virtualized rows/columns carrying true original Excel coordinates (`abs_row`, `excel_row`,
+  `abs_col`, `letters`, `cell_ref`), cached `ViewportCell`, and formula preview metadata.
   - Absolute windows (ADR-009, when `capabilities.presentation_version >= 1`): pass `abs_row_offset` and `abs_col_offset` to address the sheet from `A1`. The legacy offsets are then ignored. An optional `locale` (`"pt_BR.UTF-8"`, `"de-DE"`; at most 64 bytes) turns on number formatting.
   - Results of absolute windows add `abs_row_offset`, `abs_col_offset`, `extent_rows`, `extent_cols`, `styles` (only the styles this page references, by id) and `merges`.
   - Rows add `height_pt?`, `custom_height?` and `hidden?`.
   - Cells add `style_id?`, `formatted?` (the value in its number format, display only) and `formatted_color?` (`#RRGGBB` from a `[Color]` section), plus `text?` (newlines kept) for wrap-enabled text cells.
-- `workbook.sheet_layout`: Params `{ "session_id" }`. Returns the active sheet's source layout: `layout` (`show_grid_lines`, `right_to_left`, default widths and heights, `columns`, `pane`, diagnostics), `hidden_rows` (`[[first, last], ...]`), `extent_rows`, `extent_cols`, default font, and style and merge counts. It is synchronous and fails if the sheet is not loaded.
-  Returns virtualized rows/columns carrying true original Excel coordinates (`abs_row`, `excel_row`,
-  `abs_col`, `letters`, `cell_ref`), cached `ViewportCell`, and formula preview metadata.
+- `workbook.sheet_layout`: Params `{ "session_id", "sheet_index"? }` (default: the active sheet).
+  Returns a loaded sheet's source layout: `layout` (`show_grid_lines`, `right_to_left`, default
+  widths and heights, `columns`, `pane`, diagnostics), `hidden_rows` (`[[first, last], ...]`),
+  `extent_rows`, `extent_cols`, default font, and style and merge counts. It is synchronous and
+  fails if the sheet is not loaded.
 - `workbook.inspect_cell`: Params `{ "session_id", "abs_row", "abs_col" }`. Returns full coordinate
   (`Sheet!D5`), stored formula expression, cached value (explicitly distinguished from live
   recalculation), and error diagnostics.

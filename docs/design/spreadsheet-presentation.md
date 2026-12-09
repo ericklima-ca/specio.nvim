@@ -498,6 +498,9 @@ Text is the `formatted` value if present, else the existing display value.
   default, auto-fitted wrapped rows included, so a row's source height usually comes with its
   page. Only rows without `ht` size themselves from their wrapped cells, and those cells are in
   the loaded column windows: that is the whole row unless the sheet is wider than 500 columns.
+  *Since D2* source view loads only the 64-column windows on screen, so in a file without row
+  heights a row can grow when sideways scrolling brings a far-off wrapped cell into view. Files
+  saved by Excel or LibreOffice store the heights, so they are not affected.
   The core sends multiline `text` only for wrap-enabled text cells in source requests.
 - **Vertical placement.** Cells that do not wrap sit on the line their vertical alignment picks,
   bottom by default as in Excel. Overflowing text spills along that line only.
@@ -1057,6 +1060,9 @@ Gate: render budgets.
   a look in real terminal emulators remains part of G4.
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature
   list. ADR-009 is moved to Accepted only once its gates pass.
+  *Done:* `:help specio-workbook` documents the presentations, conversions, overrides and the
+  unsupported list; `:checkhealth specio` reports layout support and the date locale. The ADR
+  stays Proposed while G4 is open.
 
 ### 13.1 D3 verification (headless)
 

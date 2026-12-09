@@ -83,6 +83,26 @@ function M.check()
   local views = caps.views or {}
   health.info("Supported formats: " .. (#formats > 0 and table.concat(formats, ", ") or "none"))
   health.info("Supported views: " .. (#views > 0 and table.concat(views, ", ") or "none"))
+
+  -- 6. Workbook presentation (ADR-009)
+  local wcfg = require("specio.config").get().workbook
+  if (tonumber(caps.presentation_version) or 0) >= 1 then
+    health.ok(
+      string.format(
+        "Workbook source presentation supported (v%d); configured presentation: %s",
+        tonumber(caps.presentation_version),
+        wcfg.presentation
+      )
+    )
+  elseif wcfg.presentation ~= "semantic" then
+    health.warn(
+      "This specio-core cannot send workbook layouts; Workbook view falls back to the semantic presentation",
+      { "Rebuild specio-core from this checkout: cd core && cargo build --release" }
+    )
+  end
+  local locale = (type(wcfg.locale) == "string" and wcfg.locale ~= "") and (wcfg.locale .. " (workbook.locale)")
+    or ((vim.v.lc_time ~= "" and vim.v.lc_time or "C") .. " (v:lc_time)")
+  health.info("Month and day names in workbook dates follow: " .. locale)
 end
 
 return M

@@ -11,10 +11,10 @@ in Lua using standard buffers, windows, extmarks, and highlight groups.
 Data Sources          (local files, Neovim buffers, in-memory Lua datasets, live files)
     |
     v
-Format Adapters       (delimited CSV/TSV; planned: JSON, JSONL, XLSX, Logs)
+Format Adapters       (delimited CSV/TSV, JSON, JSONL, XLSX, Logs)
     |
     v
-Logical Data Models   (Tabular; planned: Hierarchical, Workbook, EventStream)
+Logical Data Models   (Tabular, Hierarchical, Workbook with source presentation, EventStream)
     |
     v
 Data Operations       (viewport paging, cell inspection, filtering, sorting, search, export)
@@ -23,7 +23,7 @@ Data Operations       (viewport paging, cell inspection, filtering, sorting, sea
 MessagePack-RPC       (async stdio transport via vim.uv + vim.mpack <-> specio-core)
     |
     v
-Visualization Views   (Table, Raw; planned: Tree, Workbook, EventStream)
+Visualization Views   (Table, Tree, Workbook, Event Stream, Raw)
     |
     v
 Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, inspector)
@@ -61,6 +61,23 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
     and semantic type highlighting.
   - `raw.lua`: Read-only raw source viewer using paged backend reads so large files never freeze
     Neovim.
+  - `workbook.lua`: Workbook view in three presentations (ADR-009): `source` draws the sheet from
+    A1 with its own widths, row heights, wrapping, styles, borders, gridline setting, frozen
+    panes, merged regions and hidden rows and columns; `compact` keeps the source styles with
+    one line per row; `semantic` is the pre-ADR-009 type-colored view. Viewer overrides (freeze,
+    autofit, wrap, gridlines, reveal hidden, presentation) never touch the file.
+- **Grid (`lua/specio/ui/grid/`)**, shared by the Workbook and Table views (design §6):
+  - `axis.lua`: pure one-dimensional geometry: which tracks fit, keeping the cursor visible,
+    paging, variable row heights.
+  - `pages.lua`: two-dimensional page cache: 100-row pages filled one column window at a time,
+    LRU eviction, pinned pages for frozen rows, stale-response protection.
+  - `compose.lua`: one logical row into buffer lines and extmarks: boundary columns, text
+    overflow into known-blank cells, alignment, wrapped lines, merged regions.
+  - `borders.lua`: which glyph each column boundary shows (source border, gridline, frozen
+    separator) and horizontal borders as underlines.
+  - `style.lua`: source styles as highlight groups in a Specio-owned namespace bound to the
+    workbook's windows; bounded, deduplicated, contrast-lifted on the terminal background.
+  - `wrap.lua`: word wrapping by display width.
 
 ### Rust Backend (`core/src/`)
 
@@ -74,9 +91,21 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
     raw byte records, UTF-8 BOM stripping, delimiter & header heuristics with override, multiline
     quoted fields, ragged row tracking, conservative reversible type inference, and byte-offset row
     indexing for low-memory random-access viewport reads.
+  - `xlsx.rs`, `xlsx_layout.rs`, `xlsx_guard.rs`: worksheet values and formulas through calamine,
+    and the source presentation calamine does not expose (column widths, row heights, panes,
+    hidden rows and columns, merges, gridline setting, themes) read from the package's XML parts
+    through its relationships. Before any part is read, `xlsx_guard.rs` checks the archive's
+    size, total uncompressed size, compression ratio and entry count. The layout reader also
+    caps each small XML part (workbook, styles, theme, relationships) at 8 MiB.
 - **`models/`**: Capability-oriented logical data models (`TabularModel`, `CellValue`, `CellKind`,
   `ColumnSchema`, `SourceLocation`). Distinct variants preserve `Empty`, `Null`, `Missing`,
   `Integer(0)`, `Boolean(false)`, `Blank`, and `Invalid` without conflation.
+  - `workbook.rs`: worksheets with absolute coordinates, loaded lazily and bounded (at most 8
+    loaded; inactive ones hold at most 2,000,000 cells together).
+  - `presentation.rs`: one style registry per workbook (each style resolved once, referenced by
+    id), per-sheet style runs and a merge index.
+  - `numfmt.rs`: display-only number formatting for a subset of Excel format codes, with month
+    and day names in the viewer's locale.
 - **`operations/`**:
   - Structured typed filter expressions (`AND`/`OR` groups, 13 operators, bounded regex engine, no
     arbitrary code evaluation).
@@ -88,12 +117,10 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
 
 ## Current Implementation Status
 
-- **Implemented**: Phase 0 (Foundation, MessagePack-RPC transport, lifecycle, health checks, ADRs)
-  and Phase 1 (CSV/TSV delimited adapter, tabular model, table viewport/search/filter/sort/export,
-  raw view, cell inspector, source navigation).
+- **Implemented**: Phases 0–4 (foundation and transport; CSV/TSV and Table view; JSON, JSONL and
+  Tree view; XLSX and Workbook view; logs and Event Stream view), and source-faithful workbook
+  presentation (ADR-009, Deliveries A–D; the ADR stays Proposed until gate G4, a check on
+  workbooks saved by Excel, LibreOffice and Google Sheets, passes).
 - **Planned (reserved in architecture & protocol)**:
-  - Phase 2: JSON & JSONL adapters and Tree view.
-  - Phase 3: XLSX adapter and Workbook view.
-  - Phase 4: Log adapter and live Event Stream view.
   - Phase 5: Public in-memory `specio.inspect()` API, column profiling, terminal charts.
-  - Phase 6: Cross-platform release packaging, SHA-256 verified installer, benchmarks.
+  - Phase 6: Cross-platform release packaging, SHA-256 verified installer.
