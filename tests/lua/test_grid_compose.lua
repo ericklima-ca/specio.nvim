@@ -136,4 +136,106 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(marks[2].hl, "SpecioColumnHeaderActive")
     h.assert.eq(marks[1].hl, "SpecioHeader")
   end)
+
+  local function blank()
+    return { text = "", kind = "blank", blank = true }
+  end
+  local function cols_of(n, size)
+    local out = {}
+    for i = 0, n - 1 do
+      out[#out + 1] = { index = i, size = size or 4 }
+    end
+    return out
+  end
+  local function over(cols, cells, extra)
+    return compose.row(spec(cols, cells, vim.tbl_extend("force", {
+      gridlines = false,
+      overflow = true,
+    }, extra or {})))
+  end
+
+  h.it("overflows left-aligned text into known-blank neighbours only", function()
+    local row = over(cols_of(4), { [0] = cellv("abcdefghij"), [1] = blank(), [2] = blank(), [3] = blank() })
+    h.assert.eq(row.lines[1], " 12  abcdefghij          ")
+    h.assert.eq(row.spans[0], { s = 5, e = 19 }, "the owner's span covers the whole run")
+    h.assert.eq(row.rects[1], { s = 10, e = 14 }, "a covered cell keeps its own rect")
+
+    local stop = over(cols_of(3), { [0] = cellv("abcdefghij"), [1] = cellv("x"), [2] = blank() })
+    h.assert.eq(stop.lines[1], " 12  abc… x         ", "an occupied cell stops it")
+    local empty = { text = "", kind = "empty" }
+    local by_empty = over(cols_of(2), { [0] = cellv("abcdefghij"), [1] = empty })
+    h.assert.eq(by_empty.lines[1], " 12  abc…      ", "an explicit empty string stops it")
+    local by_loading = over(cols_of(2), { [0] = cellv("abcdefghij") })
+    h.assert.eq(by_loading.lines[1], " 12  abc… …    ", "an unloaded cell stops it")
+  end)
+
+  h.it("overflows right-aligned text to the left, keeping its end", function()
+    local right = { halign = "right" }
+    local row = over(cols_of(3), { [0] = blank(), [1] = blank(), [2] = cellv("abcdefghij", { style = right }) })
+    h.assert.eq(row.lines[1], " 12      abcdefghij ")
+    local clipped = over(cols_of(2), { [0] = blank(), [1] = cellv("abcdefghijklmno", { style = right }) })
+    h.assert.eq(clipped.lines[1], " 12  …hijklmno ")
+    h.assert.eq(#marks_with(clipped, "SpecioCellTruncated"), 1)
+  end)
+
+  h.it("spreads centered text evenly around its own cell", function()
+    local center = { halign = "center" }
+    local row = over(cols_of(5), {
+      [0] = blank(),
+      [1] = blank(),
+      [2] = cellv("abcdefghijk", { style = center }),
+      [3] = blank(),
+      [4] = blank(),
+    })
+    -- 11 cells need 7 more than C has: 4 each side, so the run is B..D and A stays apart.
+    h.assert.eq(row.lines[1], " 12         abcdefghijk       ")
+    h.assert.eq(row.spans[2], { s = 10, e = 24 })
+  end)
+
+  h.it("never overflows numbers; shows ### when they do not fit in source view", function()
+    local num = cellv("1234567.5", { kind = "float", numeric = true })
+    local row = over(cols_of(2), { [0] = num, [1] = blank() }, { hash_numbers = true })
+    h.assert.eq(row.lines[1], " 12  ####      ")
+    local plain = over(cols_of(2), { [0] = num, [1] = blank() })
+    h.assert.eq(plain.lines[1], " 12  123…      ")
+  end)
+
+  h.it("does not overflow wrapped, shrunk, filled or justified text", function()
+    for _, st in ipairs({ { wrap = true }, { shrink = true }, { halign = "justify" } }) do
+      local row = over(cols_of(2), { [0] = cellv("abcdefghij", { style = st }), [1] = blank() })
+      h.assert.eq(row.spans[0], row.rects[0], vim.inspect(st))
+    end
+    local fill = over(cols_of(2), { [0] = cellv("-=", { style = { halign = "fill" } }), [1] = blank() })
+    h.assert.eq(fill.lines[1], " 12  -=-=      ", "fill repeats the text across its own cell")
+  end)
+
+  h.it("centers across a center_continuous run", function()
+    local cc = { halign = "center_continuous" }
+    local row = over(cols_of(3), {
+      [0] = cellv("ab", { style = cc }),
+      [1] = { text = "", kind = "blank", blank = true, style = cc },
+      [2] = { text = "", kind = "blank", blank = true, style = cc },
+    })
+    h.assert.eq(row.lines[1], " 12        ab       ")
+  end)
+
+  h.it("crosses hidden columns only when they are known blank, and stops at a frozen edge", function()
+    local cols = { { index = 0, size = 4 }, { index = 2, size = 4 } }
+    local cells = { [0] = cellv("abcdefgh"), [2] = blank() }
+    h.assert.eq(over(cols, cells).lines[1], " 12  abc…      ", "no vouching, no crossing")
+    local ok = over(cols, cells, {
+      between_blank = function(lo, hi)
+        return lo == 0 and hi == 2
+      end,
+    })
+    h.assert.eq(ok.lines[1], " 12  abcdefgh  ")
+    local frozen = over(cols_of(2), { [0] = cellv("abcdefgh"), [1] = blank() }, { frozen_cols = 1 })
+    h.assert.eq(frozen.lines[1], " 12  abc…      ")
+  end)
+
+  h.it("measures wide characters in display cells when overflowing", function()
+    local row = over(cols_of(3), { [0] = cellv("数据分析报告"), [1] = blank(), [2] = blank() })
+    h.assert.eq(row.lines[1], " 12  数据分析报告   ")
+    h.assert.eq(vim.fn.strdisplaywidth(row.lines[1]), 5 + 4 * 3 + 2 + 1)
+  end)
 end)

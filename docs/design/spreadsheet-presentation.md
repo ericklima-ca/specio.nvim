@@ -450,9 +450,18 @@ Text is the `formatted` value if present, else the existing display value.
   - a frozen-pane boundary;
   - the viewport edge.
 
-  Hidden columns are skipped, since they have zero width.
+  Hidden columns are crossed only when every hidden cell between the two shown columns is
+  known blank.
 - **Overflow direction** follows alignment: left-aligned text extends right, right-aligned text
-  extends left, and centered text extends both ways, clipped at a blocked side.
+  extends left, and centered text extends both ways, half the excess on each side.
+  - Right-aligned text that still does not fit keeps its end and shows `…` at its start.
+  - *Approximation:* when one side of centered text is blocked, Specio shifts the text
+    towards the free side to show as much of it as fits, where Excel clips it on the blocked
+    side. The text is never moved off its own cell.
+- **The grid continues past the used range** to the window edge, as in a spreadsheet. Those
+  rows and columns are known blank, so text can overflow into them; the cursor stays inside
+  the used range. *Limit:* a whole-column style (`<col style>`) is not drawn on padding
+  columns.
 - **Numbers and dates never overflow**, as in Excel. When they do not fit, see §15, Q2.
 - **Text that does not fit and cannot overflow** is clipped, and the last column shows `…` in
   `SpecioCellTruncated`.
@@ -835,7 +844,9 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 
 **Delivery B: text rendering and source styles**
 
-- **B1.** Alignment and overflow.
+- **B1.** Alignment and overflow. *Done:* `compose.plan_overflow` and `fit`. General
+  numbers show `###` when they do not fit; adapting General precision to the column width
+  waits for B3's formatter.
 - **B2.** Source colors and font attributes, the highlight namespace, contrast policy, cterm
   mapping, and the cap.
 - **B3.** Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,

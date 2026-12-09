@@ -42,6 +42,8 @@ local M = {}
 ---@field frozen_cols? integer leading visible columns that are frozen; overflow stays on its side
 ---@field chrome_after? integer visible column after which the boundary is the frozen separator
 ---@field chrome_glyph? string glyph of that separator
+---@field between_blank? fun(lo: integer, hi: integer): boolean true when every column strictly
+---between two shown columns is a known blank (hidden columns overflow may cross)
 
 ---@class specio.grid.Mark
 ---@field line integer 0-based line within the composed row
@@ -114,15 +116,36 @@ local function display_offsets(str)
   return out
 end
 
----Whether a cell's text may spill into neighbours (design §7.3): text only, never numbers,
----booleans, errors or annotations, and not when the cell wraps, shrinks, fills or justifies.
+---Keep the end of `str` within `width` display cells, marking the cut at the start: how
+---Excel clips right-aligned text that runs out of room on its left.
+---@return string clipped, boolean truncated
+local function truncate_left(str, width, ellipsis)
+  local total = dwidth(str)
+  if total <= width then
+    return str, false
+  end
+  local ew = dwidth(ellipsis)
+  if width <= ew then
+    return text.truncate_display(ellipsis, width, ""), true
+  end
+  local offsets = display_offsets(str)
+  local drop = total - (width - ew)
+  local byte = offsets[drop + 1]
+  -- A wide character split by the cut is dropped whole.
+  while byte < #str and dwidth(str:sub(byte + 1)) > width - ew do
+    drop = drop + 1
+    byte = offsets[drop + 1]
+  end
+  return ellipsis .. str:sub(byte + 1), true
+end
+
+---Whether a cell's text may spill into neighbours (design §7.3): text only, never numbers or
+---dates (Excel shows `###`), booleans, errors or annotations, and not when the cell wraps,
+---shrinks, fills or justifies.
 ---@param cell specio.grid.CellView
 ---@return boolean
 function M.can_overflow(cell)
-  if cell.text == "" or cell.numeric or cell.hl then
-    return false
-  end
-  if cell.kind ~= "string" and cell.kind ~= "date" and cell.kind ~= "datetime" then
+  if cell.text == "" or cell.numeric or cell.hl or cell.kind ~= "string" then
     return false
   end
   local st = cell.style
@@ -190,14 +213,22 @@ local function plan_overflow(spec, views)
       local continuous = v.style and v.style.halign == "center_continuous"
       if need > avail or continuous then
         local lo, hi = i, i
+        -- `between_blank` vouches for hidden columns between two shown neighbours.
         local function free(j)
           local w = views[j]
-          return j >= 1
-            and j <= n
-            and owner[j] == j
-            and w
-            and w.blank == true
-            and ((j <= frozen) == (i <= frozen))
+          if not (j >= 1 and j <= n and owner[j] == j and w and w.blank == true) then
+            return false
+          end
+          if (j <= frozen) ~= (i <= frozen) then
+            return false
+          end
+          -- `j` grows the run by one shown column; the one it touches is on the owner's side.
+          local lo_col = (j > i) and cols[j - 1] or cols[j]
+          local hi_col = (j > i) and cols[j] or cols[j + 1]
+          if hi_col.index - lo_col.index > 1 then
+            return spec.between_blank ~= nil and spec.between_blank(lo_col.index, hi_col.index)
+          end
+          return true
         end
         local function grow_right()
           if free(hi + 1) then
@@ -232,14 +263,22 @@ local function plan_overflow(spec, views)
           while avail < need and grow_left() do
           end
         else
-          while avail < need do
-            local grew = grow_right()
-            if avail < need then
-              grew = grow_left() or grew
-            end
-            if not grew then
+          -- Centered text spreads evenly from its own cell: each side needs half the excess.
+          local half = math.ceil((need - avail) / 2)
+          local right, left = 0, 0
+          while right < half do
+            local before = avail
+            if not grow_right() then
               break
             end
+            right = right + (avail - before)
+          end
+          while left < half do
+            local before = avail
+            if not grow_left() then
+              break
+            end
+            left = left + (avail - before)
           end
         end
         for j = lo, hi do
@@ -349,12 +388,17 @@ function M.row(spec)
         width = width + cols[j].size + ((j < k) and 1 or 0)
       end
       local indent = (cell.style and cell.style.indent) or 0
+      local align = M.align_of(cell)
       local body, truncated = cell.text, false
       if dwidth(body) + indent > width then
-        body, truncated = text.truncate_display(body, math.max(0, width - indent), spec.ellipsis)
+        local room = math.max(0, width - indent)
+        if align == "right" then
+          body, truncated = truncate_left(body, room, spec.ellipsis)
+        else
+          body, truncated = text.truncate_display(body, room, spec.ellipsis)
+        end
       end
       local tw = dwidth(body) + indent
-      local align = M.align_of(cell)
       local lead
       if align == "right" then
         lead = width - tw
@@ -389,8 +433,13 @@ function M.row(spec)
         end
       end
       if truncated and #seg >= #spec.ellipsis then
-        local tail = s + offsets[lead + tw + 1]
-        mark(tail - #spec.ellipsis, tail, "SpecioCellTruncated", 115)
+        if align == "right" then
+          local head = s + offsets[lead + 1]
+          mark(head, head + #spec.ellipsis, "SpecioCellTruncated", 115)
+        else
+          local tail = s + offsets[lead + tw + 1]
+          mark(tail - #spec.ellipsis, tail, "SpecioCellTruncated", 115)
+        end
       end
     end
     edge(k)

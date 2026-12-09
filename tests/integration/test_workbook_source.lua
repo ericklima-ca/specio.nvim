@@ -219,6 +219,62 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("overflows text visually while every cell keeps its own value", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Overflow")
+      local lines = buf_lines(sess)
+      local function row_line(n)
+        for _, l in ipairs(lines) do
+          if l:match("^%s+" .. n .. " ") then
+            return l
+          end
+        end
+      end
+      h.assert.matches(row_line(1), "Quarterly financial projection for 2027 %(overflows into B:D%)")
+      h.assert.matches(row_line(2), "Blocked …│occupied", "an occupied cell blocks")
+      h.assert.matches(row_line(3), "Blocked …│", "a formula returning an empty string blocks")
+      h.assert.matches(row_line(4), "Blocked …│", "an explicit empty string blocks")
+      h.assert.matches(row_line(5), "…ght%-aligned text overflows to the left│", "right-aligned spills left")
+      h.assert.matches(row_line(6), "Centered text overflows both ways")
+      h.assert.matches(row_line(7), "│#########│", "a number that does not fit shows ###")
+      h.assert.matches(row_line(8), "Stops at…│", "a merged region blocks")
+      h.assert.matches(row_line(9), "Blank styled neighbour still allows overflow")
+      h.assert.truthy(#lines[4] > 0 and lines[4]:match(" I "), "the grid continues past column D")
+
+      -- B1 is covered by A1's text but stays its own, empty cell.
+      h.assert.truthy(wb:jump_to_ref("B1"))
+      wb:render()
+      h.assert.eq({ wb:current_abs_coords() }, { 0, 1 })
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "Cell: B1")
+      local copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      h.assert.eq(copied, "")
+      h.assert.truthy(wb:jump_to_ref("A7"))
+      copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      h.assert.eq(copied, "1234567890.125", "### is display only")
+
+      -- A search hit on A1 highlights the whole overflowing text.
+      wait_cb(function(done)
+        wb:run_search_input("Quarterly", done)
+      end)
+      settle(wb)
+      local ns = vim.api.nvim_get_namespaces()[NS]
+      local hit
+      local all = vim.api.nvim_buf_get_extmarks(sess.workspace.buf, ns, 0, -1, { details = true })
+      for _, m in ipairs(all) do
+        if m[4].hl_group == "SpecioMatchCurrent" then
+          hit = m
+        end
+      end
+      h.assert.truthy(hit, "the match is highlighted")
+      local line = vim.api.nvim_buf_get_lines(sess.workspace.buf, hit[2], hit[2] + 1, false)[1]
+      h.assert.matches(line:sub(hit[3] + 1, hit[4].end_col), "^Quarterly.*B:D%)%s*$")
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

@@ -99,6 +99,9 @@ function M.new(session)
   }, WorkbookView)
 end
 
+local MAX_EXCEL_ROWS = 1048576
+local MAX_EXCEL_COLS = 16384
+
 ---Binary search the sorted, non-overlapping `<col>` ranges of a sheet layout.
 ---@param specs table[] ColumnSpec[] { start_col, end_col, width?, hidden? }
 ---@param abs_col integer
@@ -226,9 +229,12 @@ function WorkbookView:_source_col_width(abs_col)
   return cells
 end
 
----@return integer digits of the row-number gutter in source layouts
+---Digits of the row-number gutter in source layouts: enough for every row on screen, padding
+---rows past the used range included.
+---@return integer
 function WorkbookView:_source_gutter_digits()
-  return math.max(3, #tostring(self:row_count()))
+  local body_h = self:_metrics()
+  return math.max(3, #tostring(math.max(self:row_count(), self.row_offset + body_h)))
 end
 
 ---Load the active sheet's layout, then its pages. Responses for an older sheet are dropped.
@@ -979,6 +985,10 @@ end
 ---@param c integer absolute column
 ---@return specio.grid.CellView|nil nil while the column window is loading
 function WorkbookView:_cell_view(row_dto, r, c)
+  if r >= self:row_count() or c >= self:col_count() then
+    -- Past the used range: the sheet holds nothing there.
+    return { text = "", kind = "blank", blank = true }
+  end
   local wc = row_dto.cells and row_dto.cells[c + 1]
   if wc == nil then
     if not self:_is_window_loaded(r, c) then
@@ -1026,10 +1036,27 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
 
   local cols = {}
   if lay then
-    for _, track in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
+    local col_axis = self:_col_axis(win_w)
+    local used = -1
+    for _, track in ipairs(axis.visible(col_axis, self.col_offset)) do
       if track.size > 0 then
         cols[#cols + 1] = { index = track.index, size = track.size }
+        used = used + track.size + 1
       end
+    end
+    -- Like a spreadsheet, the grid goes on past the used range to the window edge. Those
+    -- columns hold nothing and the cursor stays inside the used range.
+    local nxt = cols[#cols] and (cols[#cols].index + 1) or math.max(self.col_offset, col_axis.count)
+    while nxt < MAX_EXCEL_COLS and nxt >= col_axis.count do
+      local w = self:_source_col_width(nxt)
+      if w > 0 then
+        if used + 1 + w > col_axis.avail then
+          break
+        end
+        cols[#cols + 1] = { index = nxt, size = w }
+        used = used + 1 + w
+      end
+      nxt = nxt + 1
     end
   end
 
@@ -1066,20 +1093,22 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
 
   local total_rows = self:row_count()
   local sel = self:selection_bounds_rel()
-  local gridlines = self:presentation() == "source" and lay.layout.show_grid_lines == true
+  local mode = self:presentation()
+  local gridlines = mode == "source" and lay.layout.show_grid_lines == true
   local active_byte_col, cursor_line = 1, nil
 
+  local padding_row = { cells = {} }
   for i = 0, body_h - 1 do
     local r = self.row_offset + i
     local lnum = #lines
-    if r >= total_rows then
+    if r >= MAX_EXCEL_ROWS then
       table.insert(lines, "")
     else
       local is_active_row = r == self.cursor_rel_row
       local number = text.fit_cell(tostring(r + 1), digits, "right", g.ellipsis, false)
       local gutter = " " .. number .. " "
       local gutter_hl = is_active_row and "SpecioRowHeaderActive" or "SpecioRowNumber"
-      local row_dto = self:_get_cached_row(r)
+      local row_dto = (r >= total_rows) and padding_row or self:_get_cached_row(r)
       if not row_dto then
         local load_s = "Loading rows..."
         table.insert(lines, gutter .. " " .. load_s)
@@ -1090,6 +1119,17 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           cols = cols,
           cell = function(c)
             return self:_cell_view(row_dto, r, c)
+          end,
+          overflow = true,
+          hash_numbers = mode == "source",
+          between_blank = function(lo, hi)
+            for c = lo + 1, hi - 1 do
+              local v = self:_cell_view(row_dto, r, c)
+              if not (v and v.blank) then
+                return false
+              end
+            end
+            return true
           end,
           gutter = gutter,
           gutter_hl = gutter_hl,
@@ -1107,8 +1147,10 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           local rect = composed.rects[col.index]
           local match_idx = self.search_match_map[string.format("%d:%d", r, col.index)]
           if match_idx then
+            -- A match covers its cell's own text, overflow included.
+            local span = composed.spans[col.index] or rect
             local current = match_idx == self.current_match_idx
-            add_mark(lnum, rect.s, rect.e, current and "SpecioMatchCurrent" or "SpecioMatch", 130)
+            add_mark(lnum, span.s, span.e, current and "SpecioMatchCurrent" or "SpecioMatch", 130)
           end
           local c = col.index
           if sel and r >= sel.r1 and r <= sel.r2 and c >= sel.c1 and c <= sel.c2 then
