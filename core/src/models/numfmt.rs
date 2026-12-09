@@ -22,6 +22,26 @@ use crate::models::{CellKind, CellValue};
 /// Longest format code accepted (codes from the workbook are already capped at 255 chars).
 const MAX_CODE_CHARS: usize = 255;
 
+/// Most bytes a formatted value may grow to while it is built. The viewport clamps cells to at
+/// most 4,096 characters afterwards; this bound stops a text section with many `@` from
+/// copying a long string hundreds of times first.
+const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+
+/// Append `s` to `out` without letting `out` pass `MAX_OUTPUT_BYTES` (cut at a char boundary).
+fn push_bounded(out: &mut String, s: &str) -> bool {
+    let room = MAX_OUTPUT_BYTES.saturating_sub(out.len());
+    if s.len() <= room {
+        out.push_str(s);
+        return true;
+    }
+    let mut cut = room;
+    while cut > 0 && !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    out.push_str(&s[..cut]);
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     En,
@@ -397,13 +417,23 @@ pub fn format_cell(
                 return None;
             };
             let tokens = tokenize(section)?;
+            if tokens.iter().any(|t| {
+                !matches!(
+                    t,
+                    Token::Text | Token::Literal(_) | Token::Color(_) | Token::Locale(_)
+                )
+            }) {
+                return None;
+            }
             let mut out = String::new();
             for t in &tokens {
-                match t {
-                    Token::Text => out.push_str(&value.raw),
-                    Token::Literal(s) => out.push_str(s),
-                    Token::Color(_) | Token::Locale(_) => {}
-                    _ => return None,
+                let fits = match t {
+                    Token::Text => push_bounded(&mut out, &value.raw),
+                    Token::Literal(s) => push_bounded(&mut out, s),
+                    _ => true,
+                };
+                if !fits {
+                    break;
                 }
             }
             Some(Formatted {
@@ -1461,6 +1491,15 @@ mod tests {
         assert_eq!(f(1.0, "[€€]0"), None);
         assert_eq!(f(1.0, "[Colo€]0"), None);
         assert_eq!(f(1.0, "[$€-2]0").as_deref(), Some("€1"));
+        // A text section repeating a long string stops at the output bound.
+        let long = CellValue::string("é".repeat(20_000));
+        let code = "@".repeat(250);
+        let out = format_cell(&long, Some(164), Some(&code), &Locale::EN_US).unwrap();
+        assert!(out.text.len() <= MAX_OUTPUT_BYTES, "{}", out.text.len());
+        assert!(
+            out.text.chars().all(|c| c == 'é'),
+            "cut at a character boundary"
+        );
     }
 
     #[test]
