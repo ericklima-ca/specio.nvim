@@ -18,6 +18,10 @@ local MAX_CACHED_PAGES = 24
 -- A page caches whole rows, filled one column window at a time.
 local COL_WINDOW = 500
 local COL_GAP = "  "
+local borders = require("specio.ui.grid.borders")
+local grid_wrap = require("specio.ui.grid.wrap")
+-- Wrapped rows take at most this many lines (`table.wrap`).
+local MAX_ROW_LINES = 8
 
 local TableView = {}
 TableView.__index = TableView
@@ -129,6 +133,7 @@ end
 
 function TableView:invalidate_cache()
   self.pages:clear()
+  self._heights = nil
   self.cache_rev_key = string.format(
     "%d:%d",
     self.session.source_revision or 0,
@@ -158,13 +163,14 @@ end
 ---@param vis_cols? integer[] visible actual column indices; computed when omitted
 ---@param win_w? integer window width, when the caller already has it
 ---@return specio.grid.Axis the visible columns in display order
-function TableView:_col_axis(vis_cols, win_w)
+---@param full? boolean the whole width, ignoring frozen columns
+function TableView:_col_axis(vis_cols, win_w, full)
   vis_cols = vis_cols or self:visible_columns()
   local cfg = config.get()
   if not win_w then
     win_w = select(2, self:_layout_metrics())
   end
-  return {
+  local ax = {
     count = #vis_cols,
     size = function(i)
       return self.col_widths[vis_cols[i + 1]] or cfg.table.min_column_width
@@ -173,15 +179,140 @@ function TableView:_col_axis(vis_cols, win_w)
     avail = math.max(10, win_w - 2 - self:_row_number_width()),
     min_size = cfg.table.min_column_width,
   }
+  if not full then
+    local fz = self:_frozen_cols(vis_cols, ax)
+    if fz.used > 0 then
+      -- Scrolling columns share the width with the frozen ones and their separator.
+      ax.avail = math.max(1, ax.avail - fz.used - #COL_GAP)
+    end
+  end
+  return ax
+end
+
+---Frozen leading columns (`table.frozen_columns`) as drawn. On a narrow window they take at
+---most `W - max(12, ceil(0.4 W))` cells; the rest of them then scroll with the others.
+---@param vis_cols integer[]
+---@param full_axis table the whole-width column axis
+---@return { tracks: table[], used: integer, cols_end: integer }
+function TableView:_frozen_cols(vis_cols, full_axis)
+  local n = math.min(config.get().table.frozen_columns or 0, #vis_cols)
+  if n <= 0 then
+    return { tracks = {}, used = 0, cols_end = 0 }
+  end
+  local W = full_axis.avail
+  local limit = W - math.max(12, math.ceil(0.4 * W))
+  if limit < 1 then
+    return { tracks = {}, used = 0, cols_end = 0 }
+  end
+  local sub = { count = n, size = full_axis.size, gap = full_axis.gap, avail = limit, min_size = 1 }
+  local tracks = axis.visible(sub, 0)
+  local used = 0
+  for i, t in ipairs(tracks) do
+    used = used + t.size + ((i > 1) and full_axis.gap or 0)
+  end
+  return { tracks = tracks, used = used, cols_end = #tracks }
+end
+
+---Columns drawn: the frozen ones, then those that fit from `vis_col_offset`.
+---@return { vis_idx: integer, width: integer }[] shown, integer frozen_n
+function TableView:_shown_tracks(vis_cols, win_w)
+  local full = self:_col_axis(vis_cols, win_w, true)
+  local fz = self:_frozen_cols(vis_cols, full)
+  local shown = {}
+  for _, t in ipairs(fz.tracks) do
+    shown[#shown + 1] = { vis_idx = t.index, width = t.size }
+  end
+  local body = self:_col_axis(vis_cols, win_w)
+  for _, t in ipairs(axis.visible(body, math.max(fz.cols_end, self.vis_col_offset))) do
+    shown[#shown + 1] = { vis_idx = t.index, width = t.size }
+  end
+  return shown, #fz.tracks
+end
+
+---Lines row `view_row` takes: 1, or with `table.wrap` what its text needs in the columns on
+---screen, at most MAX_ROW_LINES. Rows not loaded yet take one line.
+function TableView:_row_lines(view_row, shown)
+  if not config.get().table.wrap then
+    return 1
+  end
+  local memo = self._heights or {}
+  self._heights = memo
+  local hit = memo[view_row]
+  if hit then
+    return hit
+  end
+  local row = self:_get_cached_row(view_row)
+  if not row then
+    return 1
+  end
+  local vis = self:visible_columns()
+  local lines = 1
+  for _, t in ipairs(shown) do
+    local cell = row.cells and row.cells[vis[t.vis_idx + 1] + 1]
+    if cell and cell.kind == "string" and (cell.display or "") ~= "" then
+      lines = math.max(lines, #self:_wrapped(cell.display, t.width, MAX_ROW_LINES + 1))
+    end
+  end
+  lines = math.min(lines, MAX_ROW_LINES)
+  memo[view_row] = lines
+  return lines
+end
+
+---Wrapped lines of `str` in `width` cells, memoized (bounded).
+function TableView:_wrapped(str, width, max_lines)
+  local key = width .. ":" .. max_lines .. ":" .. str
+  local memo = self._wrap_memo
+  if not memo or (self._wrap_memo_size or 0) > 4096 then
+    memo = {}
+    self._wrap_memo, self._wrap_memo_size = memo, 0
+  end
+  local hit = memo[key]
+  if not hit then
+    hit = grid_wrap.lines(str, width, max_lines)
+    memo[key] = hit
+    self._wrap_memo_size = self._wrap_memo_size + 1
+  end
+  return hit
 end
 
 function TableView:clamp_cursor()
   local body_h, win_w = self:_layout_metrics()
-  self.cursor_row, self.row_offset =
-    axis.follow_uniform(self:row_count(), self.cursor_row, self.row_offset, body_h)
-  local cols = self:_col_axis(nil, win_w)
-  self.cursor_vis_col, self.vis_col_offset =
-    axis.follow(cols, self.cursor_vis_col, self.vis_col_offset)
+  local vis_cols = self:visible_columns()
+  local cols = self:_col_axis(vis_cols, win_w)
+  local frozen_end = self:_frozen_cols(vis_cols, self:_col_axis(vis_cols, win_w, true)).cols_end
+  self.vis_col_offset = math.max(frozen_end, self.vis_col_offset)
+  if self.cursor_vis_col >= frozen_end then
+    self.cursor_vis_col, self.vis_col_offset =
+      axis.follow(cols, self.cursor_vis_col, self.vis_col_offset)
+    self.vis_col_offset = math.max(frozen_end, self.vis_col_offset)
+  else
+    self.cursor_vis_col = math.max(0, self.cursor_vis_col)
+  end
+
+  if config.get().table.wrap then
+    -- Heights depend on the columns on screen, so they are measured after the columns.
+    local shown = self:_shown_tracks(vis_cols, win_w)
+    local sig = {}
+    for _, t in ipairs(shown) do
+      sig[#sig + 1] = t.vis_idx .. ":" .. t.width
+    end
+    sig = table.concat(sig, ",")
+    if sig ~= self._heights_sig then
+      self._heights, self._heights_sig = nil, sig
+    end
+    self.cursor_row, self.row_offset = axis.follow_variable(
+      self:row_count(),
+      self.cursor_row,
+      self.row_offset,
+      body_h,
+      function(r)
+        return self:_row_lines(r, shown)
+      end
+    )
+  else
+    self.cursor_row, self.row_offset =
+      axis.follow_uniform(self:row_count(), self.cursor_row, self.row_offset, body_h)
+  end
 end
 
 ---@return integer total prefix width reserved for frozen row numbers (0 if disabled)
@@ -278,6 +409,7 @@ function TableView:ensure_viewport_loaded()
       end
       self.error_message = nil
       self.session.stale = res.stale == true
+      self._heights = nil -- new rows can change wrapped heights
       if self.session.active_view == "table" then
         self:render()
       end
@@ -347,15 +479,19 @@ function TableView:render()
     or 0
 
   local shown_cols = {} -- list of { vis_idx (0-based), actual_idx (0-based), width, schema }
-  for _, track in ipairs(axis.visible(self:_col_axis(vis_cols, win_w), self.vis_col_offset)) do
-    local actual_idx = vis_cols[track.index + 1]
+  local tracks, frozen_n = self:_shown_tracks(vis_cols, win_w)
+  for _, track in ipairs(tracks) do
+    local actual_idx = vis_cols[track.vis_idx + 1]
     table.insert(shown_cols, {
-      vis_idx = track.index,
+      vis_idx = track.vis_idx,
       actual_idx = actual_idx,
-      width = track.size,
+      width = track.width,
       schema = meta.columns[actual_idx + 1],
     })
   end
+  -- Between columns: two spaces, or a rule and a space; the frozen edge is always marked.
+  local unicode = borders.unicode_ok(cfg.ui.icons)
+  local vertical = cfg.table.gridlines == "vertical"
 
   local lines = {}
   local marks = {}
@@ -370,6 +506,23 @@ function TableView:render()
         priority = priority or 100,
       })
     end
+  end
+
+  ---Append the gap after shown column `after` (1-based) to `parts`; returns the new byte pos.
+  local function push_gap(parts, line_idx, byte_pos, after)
+    local glyph, hl
+    if frozen_n > 0 and after == frozen_n then
+      glyph, hl = unicode and "┃" or "|", "SpecioFrozenSeparator"
+    elseif vertical then
+      glyph, hl = unicode and "│" or "|", "SpecioGridLine"
+    end
+    if not glyph then
+      table.insert(parts, COL_GAP)
+      return byte_pos + #COL_GAP
+    end
+    table.insert(parts, glyph .. " ")
+    add_mark(line_idx, byte_pos, byte_pos + #glyph, hl, 108)
+    return byte_pos + #glyph + 1
   end
 
   -- Line 0: Contextual Title Bar
@@ -424,8 +577,7 @@ function TableView:render()
 
     for idx, col in ipairs(shown_cols) do
       if idx > 1 then
-        table.insert(hdr_parts, COL_GAP)
-        byte_pos = byte_pos + #COL_GAP
+        byte_pos = push_gap(hdr_parts, hdr_line_idx, byte_pos, idx - 1)
       end
       local name = (col.schema and col.schema.name) or ("col_" .. (col.actual_idx + 1))
       local suffix = ""
@@ -463,6 +615,7 @@ function TableView:render()
   local filtered_rows = self:row_count()
   local sel = self:selection_bounds()
   local active_cell_byte_col = 1
+  local cursor_line -- 1-based buffer line of the active row's first line
 
   if self.error_message then
     table.insert(lines, " Error: " .. self.error_message)
@@ -485,112 +638,132 @@ function TableView:render()
       table.insert(lines, "")
     end
   else
-    for offset = 0, body_h - 1 do
-      local view_row = self.row_offset + offset
-      local line_idx = #lines
+    local wrapping = cfg.table.wrap == true
+    local lines_left = body_h
+    local view_row = self.row_offset
+    while lines_left > 0 do
       if view_row >= filtered_rows then
         table.insert(lines, "")
+        lines_left = lines_left - 1
       else
         local row_data = self:_get_cached_row(view_row)
         local is_active_row = (view_row == self.cursor_row)
-        local row_parts = { " " }
-        local byte_pos = 1
-
-        if cfg.table.row_numbers then
-          local num_str = text.fit_cell(
-            text.format_int(view_row + 1),
-            row_num_digits,
-            "right",
-            g.ellipsis,
-            false
-          )
-          table.insert(row_parts, num_str)
-          add_mark(line_idx, byte_pos, byte_pos + #num_str, "SpecioRowNumber", 105)
-          byte_pos = byte_pos + #num_str
-          table.insert(row_parts, COL_GAP)
-          byte_pos = byte_pos + #COL_GAP
+        local height = 1
+        if wrapping and row_data then
+          height = math.min(self:_row_lines(view_row, tracks), lines_left)
         end
+        if is_active_row then
+          cursor_line = #lines + 1
+        end
+        for li = 1, height do
+          local line_idx = #lines
+          local row_parts = { " " }
+          local byte_pos = 1
 
-        if not row_data then
-          local loading_txt = "Loading rows..."
-          table.insert(row_parts, loading_txt)
-          add_mark(line_idx, byte_pos, byte_pos + #loading_txt, "SpecioLoading", 110)
-          table.insert(lines, table.concat(row_parts))
-        else
-          for idx, col in ipairs(shown_cols) do
-            if idx > 1 then
-              table.insert(row_parts, COL_GAP)
-              byte_pos = byte_pos + #COL_GAP
-            end
-
-            local cell = row_data.cells and row_data.cells[col.actual_idx + 1]
-            local kind = (cell and cell.kind) or "missing"
-            local raw_display = (cell and cell.display) or ""
-            local cell_trunc = (cell and cell.truncated) == true
-            local window_pending = cell == nil
-              and not self:_is_window_loaded(view_row, col.actual_idx)
-
-            local display_str = raw_display
-            if window_pending then
-              -- This column window has not arrived yet: never present unknown cells as missing.
-              display_str = g.ellipsis
-            elseif kind == "null" then
-              display_str = "null"
-            elseif kind == "empty" then
-              display_str = g.empty
-            elseif kind == "missing" then
-              display_str = g.missing
-            elseif kind == "blank" then
-              display_str = ""
-            end
-
-            local align = (kind == "integer" or kind == "float") and "right" or "left"
-            local fitted, was_trunc = text.fit_cell(display_str, col.width, align, g.ellipsis, cell_trunc)
-            local cell_start = byte_pos
-            local cell_end = byte_pos + #fitted
-            table.insert(row_parts, fitted)
-
-            local is_active_cell = is_active_row and (col.vis_idx == self.cursor_vis_col)
-            if is_active_cell then
-              active_cell_byte_col = cell_start
-            end
-
-            local match_key = string.format("%d:%d", view_row, col.actual_idx)
-            local match_idx = self.search_match_map[match_key]
-            local in_sel = sel
-              and view_row >= sel.r1
-              and view_row <= sel.r2
-              and col.vis_idx >= sel.c1
-              and col.vis_idx <= sel.c2
-
-            -- Layer highlights cleanly by priority: row < type < match < selection < active cell
-            local cell_hl = window_pending and "SpecioLoading"
-              or highlights.for_value(kind, display_str)
-            add_mark(line_idx, cell_start, cell_end, cell_hl, 110)
-            if was_trunc and #fitted >= #g.ellipsis then
-              add_mark(line_idx, cell_end - #g.ellipsis, cell_end, "SpecioTruncated", 115)
-            end
-            if match_idx then
-              local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
-              add_mark(line_idx, cell_start, cell_end, mhl, 130)
-            end
-            if in_sel then
-              add_mark(line_idx, cell_start, cell_end, "SpecioSelection", 140)
-            end
-            if is_active_cell then
-              add_mark(line_idx, cell_start, cell_end, "SpecioCellActive", 150)
-            end
-
-            byte_pos = cell_end
+          if cfg.table.row_numbers then
+            local num_str = (li == 1)
+                and text.fit_cell(text.format_int(view_row + 1), row_num_digits, "right", g.ellipsis, false)
+              or string.rep(" ", row_num_digits)
+            table.insert(row_parts, num_str)
+            add_mark(line_idx, byte_pos, byte_pos + #num_str, "SpecioRowNumber", 105)
+            byte_pos = byte_pos + #num_str
+            table.insert(row_parts, COL_GAP)
+            byte_pos = byte_pos + #COL_GAP
           end
 
-          local full_line = table.concat(row_parts)
-          table.insert(lines, full_line)
-          if is_active_row then
-            add_mark(line_idx, 0, #full_line, "SpecioRowActive", 90)
+          if not row_data then
+            local loading_txt = "Loading rows..."
+            table.insert(row_parts, loading_txt)
+            add_mark(line_idx, byte_pos, byte_pos + #loading_txt, "SpecioLoading", 110)
+            table.insert(lines, table.concat(row_parts))
+          else
+            for idx, col in ipairs(shown_cols) do
+              if idx > 1 then
+                byte_pos = push_gap(row_parts, line_idx, byte_pos, idx - 1)
+              end
+
+              local cell = row_data.cells and row_data.cells[col.actual_idx + 1]
+              local kind = (cell and cell.kind) or "missing"
+              local raw_display = (cell and cell.display) or ""
+              local cell_trunc = (cell and cell.truncated) == true
+              local window_pending = cell == nil
+                and not self:_is_window_loaded(view_row, col.actual_idx)
+
+              local display_str = raw_display
+              if window_pending then
+                -- This column window has not arrived yet: never present unknown cells as missing.
+                display_str = g.ellipsis
+              elseif kind == "null" then
+                display_str = "null"
+              elseif kind == "empty" then
+                display_str = g.empty
+              elseif kind == "missing" then
+                display_str = g.missing
+              elseif kind == "blank" then
+                display_str = ""
+              end
+
+              local align = (kind == "integer" or kind == "float") and "right" or "left"
+              local fitted, was_trunc
+              if height > 1 and kind == "string" and not window_pending then
+                -- One wrapped line of the text; `…` on the last line when more was cut.
+                local wrapped = self:_wrapped(display_str, col.width, MAX_ROW_LINES + 1)
+                local cut = li == height and #wrapped > height
+                fitted, was_trunc =
+                  text.fit_cell(wrapped[li] or "", col.width, align, g.ellipsis, cut or (li == height and cell_trunc))
+              elseif li == 1 then
+                fitted, was_trunc = text.fit_cell(display_str, col.width, align, g.ellipsis, cell_trunc)
+              else
+                fitted, was_trunc = string.rep(" ", col.width), false
+              end
+              local cell_start = byte_pos
+              local cell_end = byte_pos + #fitted
+              table.insert(row_parts, fitted)
+
+              local is_active_cell = is_active_row and (col.vis_idx == self.cursor_vis_col)
+              if is_active_cell and li == 1 then
+                active_cell_byte_col = cell_start
+              end
+
+              local match_key = string.format("%d:%d", view_row, col.actual_idx)
+              local match_idx = self.search_match_map[match_key]
+              local in_sel = sel
+                and view_row >= sel.r1
+                and view_row <= sel.r2
+                and col.vis_idx >= sel.c1
+                and col.vis_idx <= sel.c2
+
+              -- Layer highlights cleanly by priority: row < type < match < selection < active cell
+              local cell_hl = window_pending and "SpecioLoading"
+                or highlights.for_value(kind, display_str)
+              add_mark(line_idx, cell_start, cell_end, cell_hl, 110)
+              if was_trunc and #fitted >= #g.ellipsis then
+                add_mark(line_idx, cell_end - #g.ellipsis, cell_end, "SpecioTruncated", 115)
+              end
+              if match_idx then
+                local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
+                add_mark(line_idx, cell_start, cell_end, mhl, 130)
+              end
+              if in_sel then
+                add_mark(line_idx, cell_start, cell_end, "SpecioSelection", 140)
+              end
+              if is_active_cell then
+                add_mark(line_idx, cell_start, cell_end, "SpecioCellActive", 150)
+              end
+
+              byte_pos = cell_end
+            end
+
+            local full_line = table.concat(row_parts)
+            table.insert(lines, full_line)
+            if is_active_row then
+              add_mark(line_idx, 0, #full_line, "SpecioRowActive", 90)
+            end
           end
         end
+        lines_left = lines_left - height
       end
+      view_row = view_row + 1
     end
   end
 
@@ -733,7 +906,7 @@ function TableView:render()
 
   -- Position Neovim cursor on the active data row & active column while locking viewport leftcol = 0
   if ws.win and vim.api.nvim_win_is_valid(ws.win) and filtered_rows > 0 then
-    local target_line = math.min(#lines, header_lines + (self.cursor_row - self.row_offset) + 1)
+    local target_line = cursor_line or math.min(#lines, header_lines + (self.cursor_row - self.row_offset) + 1)
     local line_len = #(lines[target_line] or "")
     local target_col = math.max(0, math.min(math.max(0, line_len - 1), active_cell_byte_col))
     layout.set_cursor_locked(ws.win, target_line, target_col)
@@ -837,6 +1010,53 @@ end
 
 -- === Column manipulation ===
 
+---Fit the active column, or every column on screen, to its header and the text loaded for it
+---(at most 2,000 cached rows; never a scan), between `table.min_column_width` and 120 cells.
+---@param all? boolean
+---@return integer columns fitted
+function TableView:autofit(all)
+  local cfg = config.get()
+  local vis = self:visible_columns()
+  local targets = {}
+  if all then
+    local _, win_w = self:_layout_metrics()
+    for _, t in ipairs((self:_shown_tracks(vis, win_w))) do
+      targets[#targets + 1] = vis[t.vis_idx + 1]
+    end
+  else
+    targets[1] = self:current_actual_col()
+  end
+  local meta = self.session.table_meta or { columns = {} }
+  local widest = {}
+  for _, actual in ipairs(targets) do
+    local schema = meta.columns[actual + 1]
+    widest[actual] = vim.fn.strdisplaywidth((schema and schema.name) or ("col_" .. (actual + 1)))
+  end
+  local seen = 0
+  for _, page in pairs(self.pages.pages) do
+    for _, row in ipairs(page.rows or {}) do
+      if seen >= 2000 then
+        break
+      end
+      seen = seen + 1
+      for _, actual in ipairs(targets) do
+        local cell = row.cells and row.cells[actual + 1]
+        if cell and cell.display then
+          widest[actual] = math.max(widest[actual], vim.fn.strdisplaywidth(cell.display))
+        end
+      end
+    end
+  end
+  for _, actual in ipairs(targets) do
+    self.col_widths[actual] = math.max(cfg.table.min_column_width, math.min(120, widest[actual]))
+  end
+  self._heights = nil
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+  return #targets
+end
+
 function TableView:resize_current_column(delta)
   local actual = self:current_actual_col()
   if actual == nil then
@@ -845,6 +1065,7 @@ function TableView:resize_current_column(delta)
   local cfg = config.get()
   local cur = self.col_widths[actual] or cfg.table.min_column_width
   self.col_widths[actual] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
+  self._heights = nil
   self:clamp_cursor()
   self:render()
   self:ensure_viewport_loaded()
@@ -1422,6 +1643,8 @@ function TableView:bind_keymaps()
   map(km.columns, function() picker.open_column_manager(self) end, "Specio: column controls")
   map(km.resize_wider, function() self:resize_current_column(4) end, "Specio: widen column")
   map(km.resize_narrower, function() self:resize_current_column(-4) end, "Specio: narrow column")
+  map(km.autofit, function() self:autofit(false) end, "Specio: fit column to its text")
+  map(km.autofit_all, function() self:autofit(true) end, "Specio: fit columns on screen")
   map(km.goto_source, function() self:goto_source() end, "Specio: jump to source")
   map(km.tree, function()
     local ok, reason = self.session:switch_view("tree")

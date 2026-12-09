@@ -24,6 +24,12 @@ M.defaults = {
     max_column_width = 40,
     overscan = 20,
     max_cell_chars = 256,
+    -- Leading visible columns kept on screen while the rest scroll sideways.
+    frozen_columns = 0,
+    -- "none" separates columns with spaces; "vertical" draws a light rule between them.
+    gridlines = "none",
+    -- Wrap long text cells onto up to 8 lines per row (one line per row when false).
+    wrap = false,
   },
 
   tree = {
@@ -143,6 +149,16 @@ function M.validate_and_merge(opts)
     or merged.table.max_column_width < merged.table.min_column_width
   then
     error("specio.setup: table.max_column_width must be >= table.min_column_width", 2)
+  end
+  local fc = merged.table.frozen_columns
+  if type(fc) ~= "number" or fc < 0 or fc ~= math.floor(fc) then
+    error("specio.setup: table.frozen_columns must be a whole number >= 0", 2)
+  end
+  if merged.table.gridlines ~= "none" and merged.table.gridlines ~= "vertical" then
+    error('specio.setup: table.gridlines must be "none" or "vertical"', 2)
+  end
+  if type(merged.table.wrap) ~= "boolean" then
+    error("specio.setup: table.wrap must be a boolean", 2)
   end
   if type(merged.table.overscan) ~= "number" or merged.table.overscan < 0 then
     error("specio.setup: table.overscan must be a non-negative number", 2)

@@ -786,6 +786,19 @@ colors. Options:
 
 CSV, TSV and JSON carry no presentation metadata, so no source styles are invented for them.
 
+*As built (D1):* Table view shares `axis`, `pages` (A2), `wrap` and the border glyph rules, but
+keeps its own row painter instead of `compose`. Its columns are two cells apart and colored
+by inferred type, and moving it onto `compose` would have changed every default line; the
+render goldens prove the defaults are byte-identical. The options:
+
+- `table.frozen_columns` keeps the first N visible columns (in display order) on screen, with
+  the same narrow-window limit as workbook panes; the gap after them shows `┃ `.
+- `table.gridlines = "vertical"` turns each two-space gap into `│ ` in `SpecioGridLine`.
+- `table.wrap = true` wraps string cells in the columns on screen, up to 8 lines per row;
+  `j`/`k` still move by row.
+- `=` / `g=` fit the active or on-screen columns to their header and up to 2,000 cached rows,
+  within `table.min_column_width` and 120.
+
 ## 10. Performance Plan and Budgets
 
 Budgets are measured with `scripts/bench_xlsx.sh` and `scripts/bench_csv.sh` before and after
@@ -991,7 +1004,7 @@ Gate: render budgets.
 
 **Delivery D: integration and stabilization**
 
-- **D1.** Table view on the shared grid.
+- **D1.** Table view on the shared grid. *Done* (§9, as built).
 - **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache.
 - **D3.** Manual verification across colorschemes and terminals.
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature

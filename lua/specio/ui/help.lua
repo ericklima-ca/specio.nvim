@@ -102,6 +102,7 @@ function M.open(view_name)
       { km.yank .. " / " .. km.export, "Copy selection / export (CSV, TSV, JSON)" },
       { km.columns, "Column visibility and reordering" },
       { km.resize_wider .. " / " .. km.resize_narrower, "Widen / narrow current column" },
+      { km.autofit .. " / " .. km.autofit_all, "Fit current / on-screen columns to loaded text" },
       { km.goto_source, "Jump to original source file & line" },
       { "T / " .. km.raw, "Switch to Tree view (JSON/JSONL) / Raw view" },
       { km.refresh .. " / " .. km.close, "Refresh source / close workspace" },
