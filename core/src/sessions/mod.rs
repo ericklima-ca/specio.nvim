@@ -649,6 +649,7 @@ impl SessionManager {
                 &current.source,
                 target_idx,
                 &target_name,
+                Some(Arc::clone(&wb.styles)),
                 cancel,
             )?))
         };

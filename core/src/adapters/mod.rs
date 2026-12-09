@@ -4,6 +4,7 @@ pub mod json_tabular;
 pub mod logs;
 pub mod xlsx;
 pub mod xlsx_guard;
+pub mod xlsx_layout;
 
 use crate::errors::{Result, SpecioError};
 use crate::sources::DataSource;

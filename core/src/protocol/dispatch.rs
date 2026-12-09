@@ -26,7 +26,8 @@ use crate::protocol::types::{
     TreeInspectNodeParams, TreeInspectNodeResult, TreeSearchParams, TreeSearchResult,
     TreeSelectRecordParams, TreeSelectRecordResult, ViewportRow, WorkbookExportParams,
     WorkbookInspectCellParams, WorkbookInspectCellResult, WorkbookProjectDatasetParams,
-    WorkbookSearchParams, WorkbookSearchResult, WorkbookSelectSheetParams, WorkbookSheetsResult,
+    WorkbookSearchParams, WorkbookSearchResult, WorkbookSelectSheetParams,
+    WorkbookSheetLayoutParams, WorkbookSheetLayoutResult, WorkbookSheetsResult,
     WorkbookViewportParams, WorkbookViewportResult, CORE_VERSION, MAX_SUPPORTED_VERSION,
     MIN_SUPPORTED_VERSION, PROTOCOL_VERSION,
 };
@@ -460,8 +461,17 @@ impl Dispatcher {
                     let row_limit = p.row_limit.min(MAX_VIEWPORT_ROWS);
                     let col_limit = p.col_limit.min(MAX_VIEWPORT_COLS);
                     let max_chars = p.max_cell_chars.clamp(8, 4096);
-                    let viewport =
-                        ws.viewport(p.row_offset, row_limit, p.col_offset, col_limit, max_chars);
+                    let viewport = if p.abs_row_offset.is_some() || p.abs_col_offset.is_some() {
+                        ws.viewport_abs(
+                            p.abs_row_offset.unwrap_or(0),
+                            row_limit,
+                            p.abs_col_offset.unwrap_or(0),
+                            col_limit,
+                            max_chars,
+                        )
+                    } else {
+                        ws.viewport(p.row_offset, row_limit, p.col_offset, col_limit, max_chars)
+                    };
                     let (stale, _) = state.source.check_stale();
                     Ok::<_, SpecioError>(WorkbookViewportResult {
                         session_id: state.session_id,
@@ -473,6 +483,37 @@ impl Dispatcher {
                 })
                 .await
                 .map_err(|e| SpecioError::Internal(format!("worker join error: {e}")))??;
+                encode_response_ok(request_id, &res)
+            }
+            "workbook.sheet_layout" => {
+                let p: WorkbookSheetLayoutParams = decode_params(params)?;
+                let state = self.sessions.get_clone(&p.session_id)?;
+                let wb = state.require_workbook()?;
+                let index = p.sheet_index.unwrap_or(wb.active_sheet);
+                let ws = wb.loaded_sheets.get(&index).cloned().ok_or_else(|| {
+                    SpecioError::InvalidRequest(format!(
+                        "worksheet {index} is not loaded; select it first"
+                    ))
+                })?;
+                let (hidden_rows, hidden_rows_truncated) = ws.layout.hidden_row_runs();
+                let (last_row, last_col) = ws.sheet_extent();
+                let res = WorkbookSheetLayoutResult {
+                    session_id: state.session_id.clone(),
+                    source_revision: state.source_revision,
+                    view_revision: state.view_revision,
+                    sheet_index: index,
+                    sheet_name: ws.name.clone(),
+                    layout: ws.layout.clone(),
+                    hidden_rows,
+                    hidden_rows_truncated,
+                    extent_rows: last_row + 1,
+                    extent_cols: last_col + 1,
+                    default_font_name: ws.styles.default_font_name.clone(),
+                    default_font_size: ws.styles.default_font_size,
+                    default_fg: ws.styles.default_fg.clone(),
+                    style_count: ws.styles.len(),
+                    merge_count: ws.merged_regions.len(),
+                };
                 encode_response_ok(request_id, &res)
             }
             "workbook.inspect_cell" => {

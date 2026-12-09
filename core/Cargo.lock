@@ -587,6 +587,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "csv",
+ "quick-xml",
  "regex",
  "rmp-serde",
  "rmpv",
@@ -597,6 +598,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

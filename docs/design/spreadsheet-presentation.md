@@ -230,11 +230,13 @@ Delivery A re-measures in `specio-core` itself.
   rotation flag, four borders (style and color), and number format (id and code).
 - Entries are **deduplicated by visual content**. Each `cellXfs` index maps to a `style_id` that
   is stable for the session's source revision. Id 0 is the default style.
-- Populated cells store the `style_id` inline in `WorksheetCell` as a `u32`. Blank cells that carry
-  a style (fills on empty cells, merge interiors) are stored as per-row runs
-  `(row, col_start, col_end, style_id)`. Column styles (`<col style>`) and row styles
-  (`<row s customFormat="1">`) are layered as defaults: cell, then row, then column, then default.
-- Caps: at most 65,536 palette entries (Excel's limit is 64,000) and 1,000,000 blank-style runs per
+- Explicit cell styles, for populated and blank cells alike, are stored as sorted per-row runs
+  `(row, col_start, col_end, style_id)` collected by the presentation pass (A3 chose this over an
+  inline `style_id` in `WorksheetCell`, so the value reader and the presentation pass stay
+  independent). Column styles (`<col style>`) and row styles (`<row s customFormat="1">`) are
+  layered as defaults: cell, then row, then column, then default. When a row or column style
+  exists, explicit default-style cells are recorded too, so they still override it.
+- Caps: at most 65,536 palette entries (Excel's limit is 64,000) and 3,000,000 style runs per
   sheet. Beyond a cap, styles degrade to the default style with a diagnostic, never an error that
   hides data.
 
@@ -306,14 +308,24 @@ Params: `{ session_id, sheet_index? }`. Result (sizes are in source units):
 
 ### 5.4 Model changes (Rust)
 
-- `WorksheetCell` gains `style_id: u32`. The struct size is to be measured in Delivery A; padding
-  is expected to absorb it.
+- `WorksheetCell` is unchanged.
 - `WorksheetData` gains:
-  - `layout: SheetLayout` (prelude data, column ranges, row runs, pane);
-  - `blank_style_runs`;
-  - `merge_index`, merges bucketed by 64-row blocks, which makes `merge_info_at` O(merges in the
-    block).
-- `WorkbookDocument` gains the `PresentationStyle` registry.
+  - `layout: SheetLayout` (prelude data, column ranges, row attributes, pane);
+  - `style_runs` (§4.5);
+  - `merge_index`, merges bucketed by 64-row blocks (merges taller than 16 blocks sit in a short
+    list), which makes `merge_info_at` O(merges in the block);
+  - `styles`, the shared registry.
+- `WorkbookDocument` gains the `PresentationStyle` registry and per-sheet tab visibility;
+  `SheetSummary` reports `visibility` when a sheet is hidden.
+
+As built in A3, `workbook.sheet_layout` nests the source facts under `layout` (column ranges are
+0-based `start_col`/`end_col`) and adds `extent_rows`/`extent_cols`, `hidden_rows`,
+`default_font_name`/`size`, `default_fg`, `style_count` and `merge_count`. Absolute viewports
+echo `abs_row_offset`/`abs_col_offset` and the extent. Rows report `height_pt`, `custom_height`
+and `hidden`; the cell `style_id` already folds in row and column styles. `formatted` (B3),
+`text` and `wrap_hints` (B4) are added by their slices. If the one-pass reader rejects a sheet,
+the previous two-pass reader loads it with an `info` diagnostic. An entity-expansion workbook is
+rejected by calamine before any expansion (`entities.xlsx` fixture).
 
 ### 5.5 Unchanged semantics
 
@@ -793,7 +805,9 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   - `workbook.sheet_layout` and the extended viewport fields;
   - the merge index and the capability.
 
-  Bench gate: open time and RSS budgets.
+  Bench gate: open time and RSS budgets. *Done:* medians of 5 interleaved runs on the large
+  workbook: open + load "Data" 887 → 759 ms, RSS 640 → 564 MiB, "Data" page 174.1 → 186.7 KiB
+  (+7%), "Merged" page 219.0 → 235.8 KiB; navigation and render unchanged within noise.
 - **A4 (Lua).**
   - the `presentation` option, with `semantic` equal to the A1 goldens;
   - source widths, defaults and hidden columns in `source` mode;

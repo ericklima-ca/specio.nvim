@@ -6,6 +6,7 @@ use crate::models::events::{
     EventDto, EventFilterSpec, EventInspection, EventSearchMatch, EventSearchMode, EventsMetadata,
     LogSeverity, SeverityCounts,
 };
+use crate::models::presentation::SheetLayout;
 use crate::models::tree::{
     TreeChildrenPage, TreeMetadata, TreeNodeDto, TreeNodeInspection, TreeSearchMatch,
     TreeSearchMode, TreeSearchTarget,
@@ -42,7 +43,13 @@ pub struct Capabilities {
     pub views: Vec<String>,
     pub operations: Vec<String>,
     pub max_message_bytes: usize,
+    /// Version of the workbook source-presentation fields (ADR-009); absent in older cores.
+    #[serde(default)]
+    pub presentation_version: u32,
 }
+
+/// Current workbook source-presentation version (ADR-009 §5.1).
+pub const PRESENTATION_VERSION: u32 = 1;
 
 impl Capabilities {
     pub fn current() -> Self {
@@ -90,6 +97,8 @@ impl Capabilities {
                 "workbook.search".to_string(),
                 "workbook.export".to_string(),
                 "workbook.project_dataset".to_string(),
+                "workbook.sheet_layout".to_string(),
+                "workbook.presentation".to_string(),
                 "events.viewport".to_string(),
                 "events.inspect".to_string(),
                 "events.set_filter".to_string(),
@@ -102,6 +111,7 @@ impl Capabilities {
                 "raw.viewport".to_string(),
             ],
             max_message_bytes: MAX_MESSAGE_BYTES,
+            presentation_version: PRESENTATION_VERSION,
         }
     }
 }
@@ -461,6 +471,46 @@ pub struct WorkbookViewportParams {
     pub col_limit: usize,
     #[serde(default = "default_max_cell_chars")]
     pub max_cell_chars: usize,
+    /// Absolute window origin (ADR-009). When either is present the window is addressed from
+    /// `A1` instead of from the used range, and `row_offset`/`col_offset` are ignored.
+    #[serde(default)]
+    pub abs_row_offset: Option<usize>,
+    #[serde(default)]
+    pub abs_col_offset: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkbookSheetLayoutParams {
+    pub session_id: String,
+    /// A loaded sheet; defaults to the active sheet.
+    #[serde(default)]
+    pub sheet_index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkbookSheetLayoutResult {
+    pub session_id: String,
+    pub source_revision: u64,
+    pub view_revision: u64,
+    pub sheet_index: usize,
+    pub sheet_name: String,
+    /// Source facts: gridlines, default dimensions, column ranges, pane, diagnostics.
+    pub layout: SheetLayout,
+    /// Hidden rows as inclusive 0-based runs.
+    pub hidden_rows: Vec<[usize; 2]>,
+    pub hidden_rows_truncated: bool,
+    /// Rows and columns from `A1` to the last cell with content, style, merge or layout.
+    pub extent_rows: usize,
+    pub extent_cols: usize,
+    /// The Normal style's font, for the Inspector and for automatic text color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_font_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_fg: Option<String>,
+    pub style_count: usize,
+    pub merge_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

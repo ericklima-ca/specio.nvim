@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Number as JsonNumber, Value as JsonValue};
 
 use crate::adapters::delimited::MAX_COLUMNS;
+use crate::adapters::xlsx_layout::SheetVisibility;
 use crate::errors::{Result, SpecioError};
+use crate::models::presentation::{
+    MergeIndex, MergeRectDto, PresentationStyle, SheetLayout, StyleRegistry, StyleRuns,
+};
 use crate::models::{
     sanitize_multiline, sanitize_single_line, CellKind, CellValue, ColumnSchema, Diagnostic,
     InferredType, InspectedCell, RowLocation, SourceLocation, TableMetadata, ViewportCell,
@@ -174,6 +178,21 @@ pub struct SheetSummary {
     pub formula_count: usize,
     pub merged_count: usize,
     pub populated_cells: usize,
+    /// Tab visibility from the workbook; omitted when visible.
+    #[serde(default, skip_serializing_if = "is_visible")]
+    pub visibility: SheetVisibility,
+}
+
+fn is_visible(v: &SheetVisibility) -> bool {
+    *v == SheetVisibility::Visible
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -203,6 +222,9 @@ pub struct WorkbookViewportCell {
     pub formula_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeCellInfo>,
+    /// Registry style id (0 = default); explained by `WorkbookViewportData.styles`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub style_id: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -212,6 +234,13 @@ pub struct WorkbookViewportRow {
     /// 1-based original Excel row number displayed in gutter.
     pub excel_row: usize,
     pub cells: Vec<WorkbookViewportCell>,
+    /// Source row height in points, when it differs from the sheet default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_pt: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub custom_height: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -230,6 +259,22 @@ pub struct WorkbookViewportData {
     pub range_ref: String,
     pub columns: Vec<WorkbookColumnDto>,
     pub rows: Vec<WorkbookViewportRow>,
+    /// Styles referenced by this window, keyed by style id (bounded by the window size).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub styles: HashMap<u32, PresentationStyle>,
+    /// Merged regions intersecting this window, including those anchored outside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<MergeRectDto>,
+    /// Absolute window origin, present when the request used absolute offsets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abs_row_offset: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abs_col_offset: Option<usize>,
+    /// Rows and columns from `A1` to the sheet extent, present with absolute offsets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent_rows: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent_cols: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -306,14 +351,54 @@ pub struct WorksheetData {
     pub col_widths: HashMap<usize, usize>,
     pub merged_regions: Vec<MergedRegion>,
     pub formula_count: usize,
+    /// Source presentation (ADR-009): sheet layout, explicit cell styles and the merge index.
+    pub layout: SheetLayout,
+    pub style_runs: StyleRuns,
+    pub merge_index: MergeIndex,
+    pub styles: Arc<StyleRegistry>,
 }
 
 impl WorksheetData {
+    /// Effective style id at a cell: explicit cell style, then row style, then column style.
+    pub fn style_id_at(&self, abs_row: usize, abs_col: usize) -> u32 {
+        if let Some(id) = self.style_runs.style_at(abs_row, abs_col) {
+            return id;
+        }
+        if let Some(row) = self.layout.row_spec(abs_row) {
+            if row.style_id != 0 {
+                return row.style_id;
+            }
+        }
+        self.layout
+            .column_spec(abs_col)
+            .map(|c| c.style_id)
+            .unwrap_or(0)
+    }
+
+    /// Last row and column holding content, styles, merges or layout facts (0-based, inclusive).
+    /// Source presentation spans `A1` to this corner.
+    pub fn sheet_extent(&self) -> (usize, usize) {
+        let (mut r, mut c) = if self.is_empty {
+            (0, 0)
+        } else {
+            (self.end_row, self.end_col)
+        };
+        if let Some((sr, sc)) = self.style_runs.extent() {
+            r = r.max(sr);
+            c = c.max(sc);
+        }
+        let (lr, lc) = self.layout.extent();
+        (r.max(lr), c.max(lc))
+    }
+
+    pub fn merge_region_at(&self, abs_row: usize, abs_col: usize) -> Option<&MergedRegion> {
+        self.merge_index
+            .find(&self.merged_regions, abs_row, abs_col)
+            .map(|i| &self.merged_regions[i])
+    }
+
     pub fn merge_info_at(&self, abs_row: usize, abs_col: usize) -> Option<MergeCellInfo> {
-        let region = self
-            .merged_regions
-            .iter()
-            .find(|m| m.contains(abs_row, abs_col))?;
+        let region = self.merge_region_at(abs_row, abs_col)?;
         let is_anchor = region.is_anchor(abs_row, abs_col);
         let role = if is_anchor {
             "anchor"
@@ -393,6 +478,7 @@ impl WorksheetData {
             formula_count: self.formula_count,
             merged_count: self.merged_regions.len(),
             populated_cells: self.cells.len(),
+            visibility: SheetVisibility::Visible,
         }
     }
 
@@ -415,22 +501,7 @@ impl WorksheetData {
         max_cell_chars: usize,
     ) -> WorkbookViewportData {
         if self.is_empty {
-            return WorkbookViewportData {
-                sheet_index: self.index,
-                sheet_name: self.name.clone(),
-                is_empty: true,
-                start_row: 0,
-                start_col: 0,
-                end_row: 0,
-                end_col: 0,
-                total_rows: 0,
-                total_cols: 0,
-                row_offset: 0,
-                col_offset: 0,
-                range_ref: "(empty)".to_string(),
-                columns: Vec::new(),
-                rows: Vec::new(),
-            };
+            return self.empty_viewport();
         }
 
         let total_rows = self.row_count();
@@ -442,9 +513,74 @@ impl WorksheetData {
         let clamped_col_off = col_offset.min(total_cols);
         let col_end_rel = clamped_col_off.saturating_add(col_limit).min(total_cols);
 
-        let mut columns = Vec::with_capacity(col_end_rel - clamped_col_off);
-        for c_rel in clamped_col_off..col_end_rel {
-            let abs_col = self.start_col + c_rel;
+        let rows = (self.start_row + clamped_row_off)..(self.start_row + row_end_rel);
+        let cols = (self.start_col + clamped_col_off)..(self.start_col + col_end_rel);
+        let mut data = self.build_viewport(rows, cols, max_cell_chars);
+        data.row_offset = clamped_row_off;
+        data.col_offset = clamped_col_off;
+        data
+    }
+
+    /// Build a viewport over absolute coordinates, from `A1` to [`Self::sheet_extent`].
+    /// Source presentation (ADR-009) addresses the sheet this way: rows and columns before the
+    /// used range, styled blank cells and frozen bands are all reachable.
+    pub fn viewport_abs(
+        &self,
+        abs_row_offset: usize,
+        row_limit: usize,
+        abs_col_offset: usize,
+        col_limit: usize,
+        max_cell_chars: usize,
+    ) -> WorkbookViewportData {
+        let (last_row, last_col) = self.sheet_extent();
+        let r0 = abs_row_offset.min(last_row + 1);
+        let r1 = r0.saturating_add(row_limit).min(last_row + 1);
+        let c0 = abs_col_offset.min(last_col + 1);
+        let c1 = c0.saturating_add(col_limit).min(last_col + 1);
+        let mut data = self.build_viewport(r0..r1, c0..c1, max_cell_chars);
+        data.abs_row_offset = Some(r0);
+        data.abs_col_offset = Some(c0);
+        data.extent_rows = Some(last_row + 1);
+        data.extent_cols = Some(last_col + 1);
+        if self.is_empty {
+            data.is_empty = true;
+        }
+        data
+    }
+
+    fn empty_viewport(&self) -> WorkbookViewportData {
+        WorkbookViewportData {
+            sheet_index: self.index,
+            sheet_name: self.name.clone(),
+            is_empty: true,
+            start_row: 0,
+            start_col: 0,
+            end_row: 0,
+            end_col: 0,
+            total_rows: 0,
+            total_cols: 0,
+            row_offset: 0,
+            col_offset: 0,
+            range_ref: "(empty)".to_string(),
+            columns: Vec::new(),
+            rows: Vec::new(),
+            styles: HashMap::new(),
+            merges: Vec::new(),
+            abs_row_offset: None,
+            abs_col_offset: None,
+            extent_rows: None,
+            extent_cols: None,
+        }
+    }
+
+    fn build_viewport(
+        &self,
+        abs_rows: std::ops::Range<usize>,
+        abs_cols: std::ops::Range<usize>,
+        max_cell_chars: usize,
+    ) -> WorkbookViewportData {
+        let mut columns = Vec::with_capacity(abs_cols.len());
+        for abs_col in abs_cols.clone() {
             let letters = col_index_to_letters(abs_col);
             let width = self
                 .col_widths
@@ -459,9 +595,9 @@ impl WorksheetData {
             });
         }
 
-        let mut rows = Vec::with_capacity(row_end_rel - clamped_row_off);
-        for r_rel in clamped_row_off..row_end_rel {
-            let abs_row = self.start_row + r_rel;
+        let mut styles: HashMap<u32, PresentationStyle> = HashMap::new();
+        let mut rows = Vec::with_capacity(abs_rows.len());
+        for abs_row in abs_rows.clone() {
             let mut row_cells = Vec::with_capacity(columns.len());
             for col in &columns {
                 let abs_col = col.abs_col;
@@ -489,6 +625,12 @@ impl WorksheetData {
                         ),
                     };
                 let merge = self.merge_info_at(abs_row, abs_col);
+                let style_id = self.style_id_at(abs_row, abs_col);
+                if style_id != 0 && !styles.contains_key(&style_id) {
+                    if let Some(style) = self.styles.get(style_id) {
+                        styles.insert(style_id, style.clone());
+                    }
+                }
                 row_cells.push(WorkbookViewportCell {
                     abs_col,
                     cell_ref: format_cell_ref(abs_row, abs_col),
@@ -496,30 +638,65 @@ impl WorksheetData {
                     has_formula,
                     formula_preview,
                     merge,
+                    style_id,
                 });
             }
+            let spec = self.layout.row_spec(abs_row);
             rows.push(WorkbookViewportRow {
                 abs_row,
                 excel_row: abs_row + 1,
                 cells: row_cells,
+                height_pt: spec.and_then(|r| r.height_pt),
+                custom_height: spec.is_some_and(|r| r.custom_height),
+                hidden: spec.is_some_and(|r| r.hidden),
             });
         }
+
+        let merges = if abs_rows.is_empty() || abs_cols.is_empty() {
+            Vec::new()
+        } else {
+            self.merge_index
+                .intersecting(
+                    &self.merged_regions,
+                    abs_rows.start,
+                    abs_cols.start,
+                    abs_rows.end - 1,
+                    abs_cols.end - 1,
+                )
+                .into_iter()
+                .map(|i| {
+                    let m = &self.merged_regions[i];
+                    MergeRectDto {
+                        r1: m.start_row,
+                        c1: m.start_col,
+                        r2: m.end_row,
+                        c2: m.end_col,
+                    }
+                })
+                .collect()
+        };
 
         WorkbookViewportData {
             sheet_index: self.index,
             sheet_name: self.name.clone(),
-            is_empty: false,
+            is_empty: self.is_empty,
             start_row: self.start_row,
             start_col: self.start_col,
             end_row: self.end_row,
             end_col: self.end_col,
-            total_rows,
-            total_cols,
-            row_offset: clamped_row_off,
-            col_offset: clamped_col_off,
+            total_rows: self.row_count(),
+            total_cols: self.col_count(),
+            row_offset: 0,
+            col_offset: 0,
             range_ref: self.range_ref(),
             columns,
             rows,
+            styles,
+            merges,
+            abs_row_offset: None,
+            abs_col_offset: None,
+            extent_rows: None,
+            extent_cols: None,
         }
     }
 
@@ -831,6 +1008,10 @@ pub struct WorkbookDocument {
     pub active_sheet: usize,
     pub loaded_sheets: HashMap<usize, Arc<WorksheetData>>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Workbook style registry shared by every loaded sheet (ADR-009).
+    pub styles: Arc<StyleRegistry>,
+    /// Tab visibility per sheet, in workbook order.
+    pub sheet_visibility: Vec<SheetVisibility>,
 }
 
 impl WorkbookDocument {
@@ -840,8 +1021,12 @@ impl WorkbookDocument {
             .iter()
             .enumerate()
             .map(|(idx, name)| {
+                let visibility = self.sheet_visibility.get(idx).copied().unwrap_or_default();
                 if let Some(ws) = self.loaded_sheets.get(&idx) {
-                    ws.summary()
+                    SheetSummary {
+                        visibility,
+                        ..ws.summary()
+                    }
                 } else {
                     SheetSummary {
                         index: idx,
@@ -858,6 +1043,7 @@ impl WorkbookDocument {
                         formula_count: 0,
                         merged_count: 0,
                         populated_cells: 0,
+                        visibility,
                     }
                 }
             })
