@@ -461,6 +461,251 @@ function WorkbookView:_get_cached_row(rel_row)
   return self.pages:row(rel_row)
 end
 
+---Formula bar of the source and compact views (design §7.9). It shows the cell reference,
+---then the stored value, or the formula with its stored result, then how the cell displays
+---it. It is viewer chrome, and nothing in it is recalculated.
+---@param lines string[]
+---@param add_mark fun(lnum: integer, s: integer, e: integer, hl: string, prio: integer)
+---@param win_w integer
+---@param g table glyphs
+---@param sheet table|nil sheet metadata
+function WorkbookView:_source_formula_bar(lines, add_mark, win_w, g, sheet)
+  local unicode = borders.unicode_ok(config.get().ui.icons)
+  local abs_r, abs_c = self:current_abs_coords()
+  local ref = M.col_letters(abs_c) .. tostring(abs_r + 1)
+  local segs = {}
+  local function seg(str, hl)
+    segs[#segs + 1] = { str, hl }
+  end
+  local function value(kind, disp)
+    if kind == "blank" then
+      seg("(blank)", "SpecioTypeNull")
+    elseif kind == "empty" then
+      seg('""', "SpecioTypeEmpty")
+      seg("  (empty string)", "SpecioStatus")
+    elseif kind == "invalid" then
+      seg(disp, "SpecioTypeInvalid")
+      seg("  (error)", "SpecioStatus")
+    else
+      seg(disp, nil)
+    end
+  end
+
+  if sheet and sheet.is_empty then
+    seg("Sheet is empty", "SpecioStatus")
+  elseif self.cursor_rel_row >= self:row_count() or self.cursor_rel_col >= self:col_count() then
+    seg("(blank)", "SpecioTypeNull")
+  else
+    local wc = self:_get_cached_cell(self.cursor_rel_row, self.cursor_rel_col)
+    if not wc then
+      seg("Loading" .. g.ellipsis, "SpecioLoading")
+    else
+      local cell = wc.cell or {}
+      local kind = cell.kind or "blank"
+      local disp = cell.display or ""
+      local merge = (wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
+      local formatted = (wc.formatted and wc.formatted ~= vim.NIL) and wc.formatted or nil
+      local formula = (wc.formula_preview and wc.formula_preview ~= vim.NIL) and wc.formula_preview or nil
+      if merge and not merge.is_anchor then
+        local anchor = (merge.anchor_preview and merge.anchor_preview ~= vim.NIL) and merge.anchor_preview or nil
+        local arrow = unicode and " → " or " -> "
+        seg("in merge " .. merge.range_ref .. arrow .. "anchor " .. merge.anchor_ref .. ": ", "SpecioStatus")
+        if anchor then
+          seg('"' .. anchor .. '"', nil)
+        else
+          seg("(blank)", "SpecioTypeNull")
+        end
+        formatted = nil
+      elseif wc.has_formula and formula then
+        if formula:sub(1, 1) ~= "=" then
+          formula = "=" .. formula
+        end
+        seg("fx ", "SpecioFormula")
+        seg(formula, "SpecioFormula")
+        if kind == "blank" then
+          seg("  no cached value", "SpecioWarning")
+        else
+          seg("  cached ", "SpecioStatus")
+          value(kind, disp)
+        end
+      else
+        value(kind, disp)
+      end
+      if formatted and formatted ~= disp and kind ~= "blank" then
+        seg("  (shown as ", "SpecioStatus")
+        seg(formatted, nil)
+        seg(")", "SpecioStatus")
+      end
+      if merge and merge.is_anchor then
+        seg("  merges " .. merge.range_ref, "SpecioStatus")
+      end
+    end
+  end
+
+  local head = " " .. ref .. string.rep(" ", math.max(0, 4 - #ref)) .. " "
+  local sep = unicode and "│" or "|"
+  local parts = { head, sep, " " }
+  local marks = { { 1, 1 + #ref, "SpecioTitle" }, { #head, #head + #sep, "SpecioSeparator" } }
+  local pos = #head + #sep + 1
+  for _, sg in ipairs(segs) do
+    parts[#parts + 1] = sg[1]
+    if sg[2] then
+      marks[#marks + 1] = { pos, pos + #sg[1], sg[2] }
+    end
+    pos = pos + #sg[1]
+  end
+  local line = table.concat(parts)
+  if vim.fn.strdisplaywidth(line) > win_w - 1 then
+    line = text.truncate_display(line, math.max(1, win_w - 1), g.ellipsis)
+  end
+  local lnum = #lines
+  table.insert(lines, line)
+  for _, m in ipairs(marks) do
+    local e = math.min(m[2], #line)
+    if e > m[1] then
+      add_mark(lnum, m[1], e, m[3], 115)
+    end
+  end
+end
+
+---Presentation facts for the Inspector (design §7.9): what the source states, effective
+---defaults (marked `default`), and viewer overrides (marked `viewer`). Source and compact
+---views only.
+---@param abs_r integer
+---@param abs_c integer
+---@return { [1]: string, [2]: string }[]|nil
+function WorkbookView:presentation_facts(abs_r, abs_c)
+  if not self:_absolute() then
+    return nil
+  end
+  local facts = {}
+  local function fact(label, value)
+    facts[#facts + 1] = { label, value }
+  end
+  local row_dto = self:_get_cached_row(abs_r)
+  local wc = row_dto and row_dto.cells and row_dto.cells[abs_c + 1]
+  local id = wc and tonumber(wc.style_id) or 0
+  local st = id ~= 0 and self.styles[id] or nil
+  local function get(k)
+    local v = st and st[k]
+    if v == vim.NIL then
+      return nil
+    end
+    return v
+  end
+
+  fact("Style", st and ("id " .. id) or "none (workbook default)")
+
+  local code = get("num_fmt")
+  local fmt_id = get("num_fmt_id")
+  if code or (fmt_id and fmt_id ~= 0) then
+    fact("Number format", (code or "built-in") .. (fmt_id and string.format(" (id %d)", fmt_id) or ""))
+    local formatted = wc and wc.formatted ~= vim.NIL and wc.formatted or nil
+    if formatted then
+      fact("Shown as", formatted)
+    end
+    local configured = config.get().workbook.locale
+    fact("Locale", self:locale() .. ((configured and configured ~= "") and " (workbook.locale)" or " (v:lc_time)"))
+  else
+    fact("Number format", "General (default)")
+  end
+
+  local font = {}
+  for _, a in ipairs({ "bold", "italic" }) do
+    if get(a) then
+      font[#font + 1] = a
+    end
+  end
+  if get("underline") then
+    font[#font + 1] = "underline " .. get("underline")
+  end
+  if get("strike") then
+    font[#font + 1] = "strikethrough"
+  end
+  fact("Font", #font > 0 and table.concat(font, ", ") or "regular (default)")
+  if get("font_name") or get("font_size") then
+    local name = get("font_name") or "default"
+    local size = get("font_size") and string.format(" %g pt", get("font_size")) or ""
+    fact("Typeface", name .. size .. " (not shown in a terminal)")
+  end
+  local fg, bg = get("fg"), get("bg")
+  if fg then
+    local shown = bg and fg or grid_style.lift(fg, grid_style.terminal_bg())
+    fact("Font color", fg .. ((shown and shown:upper() ~= fg:upper()) and (" (shown as " .. shown .. " for contrast)") or ""))
+  else
+    fact("Font color", "automatic (default)")
+  end
+  if bg then
+    local pattern = get("pattern")
+    local note = ""
+    if pattern == "pattern" then
+      -- The core names the patterns calamine distinguishes; the rest arrive as "pattern".
+      note = " (patterned, shown solid)"
+    elseif pattern and pattern ~= "solid" then
+      note = " (" .. pattern .. " pattern, shown solid)"
+    end
+    fact("Fill", bg .. note)
+  else
+    fact("Fill", "none (default)")
+  end
+
+  fact("Horizontal", get("halign") or "general (default)")
+  fact("Vertical", get("valign") or "bottom (default)")
+  fact("Wrap", get("wrap") and "on" or "off (default)")
+  if (get("indent") or 0) > 0 then
+    fact("Indent", tostring(get("indent")))
+  end
+  if get("shrink") then
+    fact("Shrink to fit", "on (not shown in a terminal)")
+  end
+  if get("rotation") then
+    fact("Rotation", tostring(get("rotation")) .. " (not shown in a terminal)")
+  end
+
+  local edges = {}
+  for _, side in ipairs({ "top", "bottom", "left", "right" }) do
+    local e = get("border_" .. side)
+    if e and e ~= vim.NIL then
+      local color = (e.color and e.color ~= vim.NIL) and (" " .. e.color) or ""
+      edges[#edges + 1] = side .. " " .. e.style .. color
+    end
+  end
+  fact("Borders", #edges > 0 and table.concat(edges, ", ") or "none")
+  local diag = get("border_diagonal")
+  if diag and diag ~= vim.NIL then
+    fact("Diagonal border", diag.style .. " (not shown in a terminal)")
+  end
+
+  local lay = self.sheet_layout and self.sheet_layout.layout
+  local spec = lay and find_col_spec(lay.columns or {}, abs_c)
+  local cells = self:_source_col_width(abs_c)
+  local plural = cells == 1 and " cell" or " cells"
+  if self.col_widths[abs_c] then
+    fact("Column width", cells .. plural .. " (viewer)")
+  elseif spec and (spec.hidden or (tonumber(spec.width) or 1) <= 0) then
+    local why = spec.hidden and "hidden" or "hidden (width 0)"
+    fact("Column width", why .. (self:_reveal_hidden() and string.format(", revealed as %d%s", cells, plural) or ""))
+  elseif spec and spec.width ~= nil and spec.width ~= vim.NIL then
+    fact("Column width", string.format("%g characters, %d%s", spec.width, cells, plural))
+  else
+    fact("Column width", string.format("%d%s (default)", cells, plural))
+  end
+
+  local lines_n = self:_row_lines(abs_r)
+  local lplural = lines_n == 1 and " line" or " lines"
+  local ht = row_dto and row_dto.height_pt ~= vim.NIL and row_dto.height_pt or nil
+  if row_dto and row_dto.hidden then
+    fact("Row height", "hidden")
+  elseif ht then
+    fact("Row height", string.format("%g pt, %d%s", ht, lines_n, lplural))
+  elseif lines_n > 1 then
+    fact("Row height", string.format("fits wrapped text, %d%s", lines_n, lplural))
+  else
+    fact("Row height", "1 line (default)")
+  end
+  return facts
+end
+
 ---Source style of a cached cell, or nil (blank, unstyled, padding or not loaded).
 ---@param row_dto table|nil
 ---@param r integer
@@ -727,7 +972,9 @@ function WorkbookView:render()
   add_mark(0, #title_line - #"WORKBOOK ", #title_line, "SpecioBadge", 120)
 
   -- Optional Formula Bar (Line 1)
-  if cfg.workbook.show_formula_bar then
+  if cfg.workbook.show_formula_bar and self:_absolute() then
+    self:_source_formula_bar(lines, add_mark, win_w, g, sheet)
+  elseif cfg.workbook.show_formula_bar then
     local abs_r, abs_c = self:current_abs_coords()
     local ref = M.col_letters(abs_c) .. tostring(abs_r + 1)
     local cur_cell_dto = self:_get_cached_cell(self.cursor_rel_row, self.cursor_rel_col)
@@ -1658,6 +1905,7 @@ function WorkbookView:inspect_current(cb)
       end
       return
     end
+    res.inspection.presentation = self:presentation_facts(abs_r, abs_c)
     inspector.open_workbook_cell(self.session, res.inspection)
     if cb then
       cb(nil, res.inspection)

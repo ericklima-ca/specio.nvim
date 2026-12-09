@@ -454,6 +454,16 @@ function M.open_workbook_cell(session, inspection)
     end
   end
 
+  -- Presentation facts from the view's source layout (source and compact views only).
+  if type(inspection.presentation) == "table" and #inspection.presentation > 0 then
+    push("", nil)
+    push(" " .. rule, "SpecioSeparator")
+    push(" Presentation:", "SpecioInspectorLabel")
+    for _, f in ipairs(inspection.presentation) do
+      push_kv(f[1], f[2], nil)
+    end
+  end
+
   push("", nil)
   push(" " .. rule, "SpecioSeparator")
   push(

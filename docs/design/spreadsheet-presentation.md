@@ -896,7 +896,11 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   neighbouring columns with the same border into one underline that spans the boundary
   columns between them, so ruled tables read as continuous lines. Borders are skipped on a row
   cut by the window bottom, since its last line is not on screen.
-- **B6.** Formula bar and Inspector presentation section.
+- **B6.** Formula bar and Inspector presentation section. *Done.* The section is built in the
+  view from the style registry and sheet layout it already holds, with no protocol change. It
+  also reports the locale used for number formats, colors lifted for contrast, patterned fills
+  shown solid, and properties a terminal cannot show (typeface, size, rotation, shrink to fit,
+  diagonal borders). `semantic` view keeps its old one-line formula bar.
 
 Gate: render budgets.
 

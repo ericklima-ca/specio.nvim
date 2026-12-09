@@ -171,7 +171,7 @@ h.describe("Workbook view: source layouts", function()
       settle(wb)
       h.assert.eq({ wb:current_abs_coords() }, { 19, 5 })
       local text = table.concat(buf_lines(sess), "\n")
-      h.assert.matches(text, "Cell: F20")
+      h.assert.matches(text, "\n F20  │ ")
       local copied = wait_cb(function(done)
         wb:yank_selection(done)
       end)
@@ -244,7 +244,7 @@ h.describe("Workbook view: source layouts", function()
       h.assert.truthy(wb:jump_to_ref("B1"))
       wb:render()
       h.assert.eq({ wb:current_abs_coords() }, { 0, 1 })
-      h.assert.matches(table.concat(buf_lines(sess), "\n"), "Cell: B1")
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "\n B1   │ ")
       local copied = wait_cb(function(done)
         wb:yank_selection(done)
       end)
@@ -486,6 +486,84 @@ h.describe("Workbook view: source layouts", function()
       h.assert.truthy((underline_on(12) or {}).underdashed, "dashed borders")
       h.assert.eq(underline_on(40) or false, false, "no border, no underline")
       h.assert.matches(lines[6] or "", "^%s+1 │", "no extra lines between rows")
+    end)
+  end)
+
+  h.it("shows formulas, stored values and formats in the formula bar", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Formulas")
+      local function bar(ref)
+        h.assert.truthy(wb:jump_to_ref(ref))
+        settle(wb)
+        for _, l in ipairs(buf_lines(sess)) do
+          if l:sub(1, #ref + 2) == " " .. ref .. " " and l:find("│", 1, true) then
+            return l
+          end
+        end
+      end
+      h.assert.eq(bar("B1"), " B1   │ fx =A1*2  cached 2")
+      h.assert.eq(bar("A1"), " A1   │ 1")
+      wb = select(sess, "NumFmt")
+      h.assert.eq(bar("B3"), " B3   │ 1234.5  (shown as 1235)", "raw value, then the formatted one")
+      wb = select(sess, "Merges")
+      h.assert.eq(bar("B1"), ' B1   │ in merge A1:D1 → anchor A1: "Merged title across A1:D1"')
+      h.assert.eq(bar("A1"), " A1   │ Merged title across A1:D1  merges A1:D1")
+      wb = select(sess, "Fills")
+      h.assert.eq(bar("B2"), " B2   │ (blank)")
+    end)
+  end)
+
+  h.it("reports source presentation, defaults and viewer overrides in the Inspector", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Fills")
+      local function facts(ref)
+        h.assert.truthy(wb:jump_to_ref(ref))
+        settle(wb)
+        local abs_r, abs_c = wb:current_abs_coords()
+        local out = {}
+        for _, f in ipairs(wb:presentation_facts(abs_r, abs_c)) do
+          out[f[1]] = f[2]
+        end
+        return out
+      end
+      local header = facts("A1")
+      h.assert.eq(header.Font, "bold")
+      h.assert.eq(header["Font color"], "#FFFFFF")
+      h.assert.eq(header.Fill, "#243447")
+      h.assert.eq(header.Horizontal, "center")
+      h.assert.eq(header.Vertical, "bottom (default)")
+      h.assert.eq(facts("A15").Fill, "#00B050 (patterned, shown solid)")
+      local plain = facts("D30")
+      h.assert.eq(plain.Style, "none (workbook default)")
+      h.assert.eq(plain["Font color"], "automatic (default)")
+      h.assert.eq(plain.Borders, "none")
+      wb:resize_current_column(3)
+      h.assert.matches(facts("D30")["Column width"], "%(viewer%)$")
+
+      wb = select(sess, "Dims")
+      h.assert.eq(facts("A2")["Row height"], "45 pt, 3 lines")
+      h.assert.eq(facts("B1")["Column width"], "20.7109 characters, 20 cells")
+      -- The cursor skips hidden columns, so ask for E1 directly.
+      local e1 = {}
+      for _, f in ipairs(wb:presentation_facts(0, 4)) do
+        e1[f[1]] = f[2]
+      end
+      h.assert.eq(e1["Column width"], "hidden (width 0)")
+
+      -- The Inspector shows the section; semantic view has none.
+      local insp = wait_cb(function(done)
+        wb:inspect_current(done)
+      end)
+      h.assert.truthy(insp.presentation and #insp.presentation > 0)
+      local panel = sess.inspector and sess.inspector.buf
+      if panel and vim.api.nvim_buf_is_valid(panel) then
+        local text = table.concat(vim.api.nvim_buf_get_lines(panel, 0, -1, false), "\n")
+        h.assert.matches(text, "Presentation:")
+      end
+      require("specio.ui.inspector").close(sess)
+      wb.presentation_override = "semantic"
+      h.assert.eq(wb:presentation_facts(0, 0), nil, "semantic view has no presentation section")
+      wb.presentation_override = nil
     end)
   end)
 
