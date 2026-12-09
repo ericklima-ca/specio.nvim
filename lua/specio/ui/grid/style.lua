@@ -128,12 +128,31 @@ local function from_hsl(h, s, l)
   return hue(p, q, h + 1 / 3) * 255, hue(p, q, h) * 255, hue(p, q, h - 1 / 3) * 255
 end
 
+local lift_memo, lift_memo_size = {}, 0
+
 ---Adjust the lightness of `fg`, keeping hue and saturation, until it reaches `MIN_CONTRAST`
 ---against `bg`; lighter on dark backgrounds, darker on light ones.
 ---@param fg string "#RRGGBB"
 ---@param bg string "#RRGGBB"
 ---@return string
 function M.lift(fg, bg)
+  -- Pure in (fg, bg) and called for every bordered cell on every render: remember results.
+  local key = tostring(fg) .. tostring(bg)
+  local hit = lift_memo[key]
+  if hit then
+    return hit
+  end
+  if lift_memo_size >= 4096 then
+    lift_memo, lift_memo_size = {}, 0
+  end
+  hit = M._lift(fg, bg)
+  lift_memo[key] = hit
+  lift_memo_size = lift_memo_size + 1
+  return hit
+end
+
+---`lift` without the memo.
+function M._lift(fg, bg)
   if M.contrast(fg, bg) >= M.MIN_CONTRAST then
     return fg
   end

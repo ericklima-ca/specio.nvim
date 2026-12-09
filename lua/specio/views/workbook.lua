@@ -424,6 +424,7 @@ function WorkbookView:reset_for_sheet_change()
   self.error_message = nil
   self.sheet_layout = nil
   self.styles = {}
+  self.has_hborders = false
   self.color_styles = {}
   self.layout_gen = self.layout_gen + 1
 end
@@ -867,7 +868,18 @@ end
 ---@param c integer
 ---@return table|nil
 function WorkbookView:_style_at(row_dto, r, c)
-  if not row_dto or r < 0 or r >= self:row_count() or c >= self:col_count() then
+  if not row_dto or r < 0 then
+    return nil
+  end
+  -- Called twice per cell per render: use the counts the render fixed, when there is one.
+  local rc = self._render_counts
+  local rows, cols
+  if rc then
+    rows, cols = rc[1], rc[2]
+  else
+    rows, cols = self:row_count(), self:col_count()
+  end
+  if r >= rows or c >= cols then
     return nil
   end
   local wc = row_dto.cells and row_dto.cells[c + 1]
@@ -1054,6 +1066,11 @@ function WorkbookView:ensure_viewport_loaded()
       if type(vp.styles) == "table" then
         for id, style in pairs(vp.styles) do
           self.styles[tonumber(id)] = style
+          local top, bottom = style.border_top, style.border_bottom
+          if (top and top ~= vim.NIL) or (bottom and bottom ~= vim.NIL) then
+            -- Rows are scanned for horizontal borders only once a style has one.
+            self.has_hborders = true
+          end
         end
       end
       -- New rows and styles can change row heights.
@@ -1522,11 +1539,12 @@ function WorkbookView:render()
     table.insert(lines, table.concat(hparts))
   end
 
+  -- Clear the old marks first: replacing lines under thousands of marks moves each one.
+  vim.api.nvim_buf_clear_namespace(ws.buf, NS, 0, -1)
   vim.bo[ws.buf].modifiable = true
   vim.api.nvim_buf_set_lines(ws.buf, 0, -1, false, lines)
   vim.bo[ws.buf].modifiable = false
 
-  vim.api.nvim_buf_clear_namespace(ws.buf, NS, 0, -1)
   for _, m in ipairs(marks) do
     pcall(vim.api.nvim_buf_set_extmark, ws.buf, NS, m.line, m.s, {
       end_col = m.e,
@@ -1682,7 +1700,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   for _, m in ipairs(hmarks) do
     add_mark(hdr_idx, m.s, m.e, m.hl, m.prio)
   end
-  if lay and self:row_count() > 0 then
+  if lay and self.has_hborders and self:row_count() > 0 then
     -- A top border on the first visible row underlines the column letters above it.
     local band_rows = fz and self:_freeze_rows(body_h) or nil
     local r0 = (band_rows and band_rows.lines > 0) and fz.r0 or self.row_offset
@@ -1833,7 +1851,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
             add_mark(at, 0, #composed.lines[li], "SpecioRowActive", 90)
           end
         end
-        if height == self:_row_lines(r) then
+        if self.has_hborders and height == self:_row_lines(r) then
           -- Horizontal source borders: underlines on the row's last line (design §7.2).
           local last = composed.line_rects[height]
           local below = (r + 1 < total_rows) and self:_get_cached_row(r + 1) or nil
