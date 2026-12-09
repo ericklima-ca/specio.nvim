@@ -946,7 +946,9 @@ function WorkbookView:_row_lines(r)
   else
     for _, wc in ipairs(row.cells or {}) do
       local st = wc.style_id and self.styles[tonumber(wc.style_id)]
-      if st and st.wrap and wc.text and wc.text ~= vim.NIL then
+      local merged = wc.merge and wc.merge ~= vim.NIL
+      -- Excel does not fit row heights to merged cells.
+      if st and st.wrap and not merged and wc.text and wc.text ~= vim.NIL then
         local width = self:_source_col_width(wc.abs_col) - (st.indent or 0)
         if width > 0 then
           lines = math.max(lines, #self:_wrapped({ wrap_text = wc.text }, width, cap + 1))
@@ -1636,11 +1638,180 @@ function WorkbookView:_cell_view(row_dto, r, c)
   elseif kind == "empty" then
     view.text = ""
   end
+  if merge then
+    view.merged = true
+    view.blank = nil
+  end
   if merge and not merge.is_anchor then
     view.text = ""
     view.hl = nil
   end
   return view
+end
+
+local MERGE_EXACT_COLS = 1024
+local MERGE_EXACT_ROWS = 256
+
+---Bounds of a merged range reference (`"A1:D3"`), 0-based and memoized.
+---@param ref string
+---@return { r1: integer, c1: integer, r2: integer, c2: integer }|nil
+function WorkbookView:_merge_bounds(ref)
+  local memo = self._bounds_memo
+  if not memo or (self._bounds_memo_size or 0) > 4096 then
+    memo = {}
+    self._bounds_memo, self._bounds_memo_size = memo, 0
+  end
+  local hit = memo[ref]
+  if hit ~= nil then
+    return hit or nil
+  end
+  local a, b = (ref or ""):match("^([^:]+):([^:]+)$")
+  local r1, c1 = M.parse_cell_ref(a or "")
+  local r2, c2 = M.parse_cell_ref(b or "")
+  if r1 and c1 and r2 and c2 then
+    hit = {
+      r1 = math.min(r1, r2),
+      c1 = math.min(c1, c2),
+      r2 = math.max(r1, r2),
+      c2 = math.max(c1, c2),
+    }
+  else
+    hit = false
+  end
+  memo[ref] = hit
+  self._bounds_memo_size = self._bounds_memo_size + 1
+  return hit or nil
+end
+
+---Merged range of a cached cell, as bounds, or nil.
+function WorkbookView:_merge_at(row_dto, c)
+  local wc = row_dto and row_dto.cells and row_dto.cells[c + 1]
+  local merge = wc and wc.merge
+  if not merge or merge == vim.NIL then
+    return nil
+  end
+  return self:_merge_bounds(merge.range_ref), merge
+end
+
+---Layout of a merged region for one render (design §7.5): the anchor's text laid out over
+---the region's whole width and height, so any visible part of it shows its own slice.
+---@param merge table MergeCellInfo of any cell in the region
+---@param size fun(c: integer): integer column widths as drawn
+---@return table|nil
+function WorkbookView:_merge_layout(merge, size)
+  local memo = self._merge_memo
+  local hit = memo[merge.range_ref]
+  if hit ~= nil then
+    return hit or nil
+  end
+  local b = self:_merge_bounds(merge.range_ref)
+  if not b then
+    memo[merge.range_ref] = false
+    return nil
+  end
+  -- Columns: offset of each from the region's left edge. Past MERGE_EXACT_COLS columns the
+  -- rest count at the default width, which only matters for text that long.
+  local xs, x, shown = {}, 0, false
+  local last_exact = math.min(b.c2, b.c1 + MERGE_EXACT_COLS - 1)
+  for c = b.c1, last_exact do
+    local w = size(c)
+    if w > 0 then
+      x = x + (shown and 1 or 0)
+      shown = true
+    end
+    xs[c] = x
+    x = x + w
+  end
+  local step = self:_default_col_cells() + 1
+  local width = x + (b.c2 - last_exact) * step
+  local function x_of(c)
+    return xs[c] or (x + 1 + (c - last_exact - 1) * step)
+  end
+  -- Rows: first line of each row in the region. Past MERGE_EXACT_ROWS rows count one line.
+  local ys, y = {}, 0
+  local source = self:presentation() == "source"
+  local last_exact_r = math.min(b.r2, b.r1 + MERGE_EXACT_ROWS - 1)
+  for r = b.r1, last_exact_r do
+    ys[r] = y
+    y = y + (source and self:_row_lines(r) or 1)
+  end
+  local height = y + (b.r2 - last_exact_r)
+  local function y_of(r)
+    return ys[r] or (y + (r - last_exact_r - 1))
+  end
+
+  -- The anchor's text and style: from its cached cell, else the preview every cell carries.
+  local anchor_row = self:_get_cached_row(b.r1)
+  local view = anchor_row and self:_cell_view(anchor_row, b.r1, b.c1) or nil
+  if not view or view == PADDING_CELL then
+    local preview = (merge.anchor_preview and merge.anchor_preview ~= vim.NIL) and merge.anchor_preview or ""
+    view = { kind = "string", text = preview }
+  end
+  local st = view.style
+  local indent = (st and st.indent) or 0
+  local lines
+  if st and st.wrap and view.kind == "string" and view.text ~= "" then
+    lines = self:_wrapped(view, math.max(1, width - indent), height + 1)
+  else
+    lines = { view.text or "" }
+  end
+  local n = math.min(#lines, height)
+  local v = st and st.valign
+  local first
+  if v == "top" or v == "justify" or v == "distributed" then
+    first = 0
+  elseif v == "center" then
+    first = math.floor((height - n) / 2)
+  else
+    first = height - n -- Excel's default is bottom
+  end
+  local align = compose.align_of(view)
+  local full = {}
+  local function line_text(k)
+    local hit_line = full[k]
+    if hit_line then
+      return hit_line
+    end
+    local t = lines[k] or ""
+    local tw = vim.fn.strdisplaywidth(t)
+    local lead
+    if align == "right" then
+      lead = width - tw - indent
+    elseif align == "center" then
+      lead = math.floor((width - tw) / 2)
+    else
+      lead = indent
+    end
+    if lead < 0 then
+      -- Too wide for the region: clip on the side the alignment grows towards.
+      t = compose.slice_display(t, -lead, tw + lead)
+      lead = 0
+    end
+    hit_line = string.rep(" ", lead) .. t
+    full[k] = hit_line
+    return hit_line
+  end
+  local empty = function(_, w)
+    return string.rep(" ", w)
+  end
+  hit = {
+    bounds = b,
+    style = st,
+    hl = view.hl,
+    x_of = x_of,
+    slice_for = function(r, line)
+      local k = y_of(r) + line - first + 1
+      if k < 1 or k > n then
+        return empty
+      end
+      local str = line_text(k)
+      return function(x0, w)
+        return compose.slice_display(str, x0, w)
+      end
+    end,
+  }
+  memo[merge.range_ref] = hit
+  return hit
 end
 
 ---Header and body of the grid in source layouts (`source`, `compact`).
@@ -1752,6 +1923,14 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local function border_hl(border)
     return grid_style.border_group(border and border.color) or "SpecioGridBorder"
   end
+  self._merge_memo = {}
+  local size_fn = self:_col_axis(win_w, true).size
+  -- The merged region holding the cursor is highlighted whole.
+  local cur_row = self:_get_cached_row(self.cursor_rel_row)
+  local cur_mb = cur_row and self:_merge_at(cur_row, self.cursor_rel_col) or nil
+  local function in_cur_merge(r, c)
+    return cur_mb ~= nil and r >= cur_mb.r1 and r <= cur_mb.r2 and c >= cur_mb.c1 and c <= cur_mb.c2
+  end
   local padding_row = { cells = {} }
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
   local wrapping = mode == "source"
@@ -1795,6 +1974,17 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
             return self:_wrapped(cell, width, max_lines)
           end,
           overflow = true,
+          merge = function(c, line)
+            local _, info = self:_merge_at(row_dto, c)
+            if not info then
+              return nil
+            end
+            local ml = self:_merge_layout(info, size_fn)
+            if not ml then
+              return nil
+            end
+            return { id = info.range_ref, x = ml.x_of(c), slice = ml.slice_for(r, line), style = ml.style, hl = ml.hl }
+          end,
           frozen_cols = frozen_n,
           chrome_after = frozen_n > 0 and frozen_n or nil,
           chrome_glyph = sep_glyph,
@@ -1845,6 +2035,8 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
               if li == 1 then
                 active_byte_col = rect.s
               end
+            elseif rect and in_cur_merge(r, c) then
+              add_mark(at, rect.s, rect.e, "SpecioCellActive", 150)
             end
           end
           if is_active_row then
@@ -1856,9 +2048,19 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           local last = composed.line_rects[height]
           local below = (r + 1 < total_rows) and self:_get_cached_row(r + 1) or nil
           local runs = borders.horizontal_runs(#cols, function(i)
-            return self:_style_at(row_dto, r, cols[i].index)
+            local c = cols[i].index
+            local mb = self:_merge_at(row_dto, c)
+            if mb and r < mb.r2 then
+              return nil -- no border between rows inside a merged region
+            end
+            return self:_style_at(row_dto, r, c)
           end, function(i)
-            return self:_style_at(below, r + 1, cols[i].index)
+            local c = cols[i].index
+            local mb = self:_merge_at(below, c)
+            if mb and r + 1 > mb.r1 then
+              return nil
+            end
+            return self:_style_at(below, r + 1, c)
           end, function(i)
             return last[cols[i].index]
           end)

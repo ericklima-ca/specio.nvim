@@ -693,6 +693,44 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("lays merged regions out as one cell, anchored and aligned as in the source", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Merges")
+      h.assert.truthy(wb:jump_to_ref("D4"))
+      settle(wb)
+      wb:render()
+      local rows = grid_rows(sess)
+      -- A1:D1 is centered across all four columns; column A is frozen, so the separator
+      -- takes the boundary cell inside the title.
+      h.assert.matches(rows[1], "Mer┃ed title across A1:D1")
+      -- C3:E5 has no inner boundaries, and its text sits on its last row (bottom aligned).
+      -- B (8), the B|C and E|F boundaries hidden by the block's fill (1 + 1), C3:E5 with no
+      -- inner boundaries (8 + 1 + 8 + 1 + 8, its inner cells blank), then F (8).
+      h.assert.eq(#(rows[3]:match("┃( +)│") or ""), 44, "no boundaries inside C3:E5")
+      h.assert.eq(#(rows[4]:match("┃( +)│") or ""), 44)
+      h.assert.matches(rows[5], "Block C3:E5")
+      h.assert.matches(rows[6], "^%s+6 │Vertical┃", "A3:A6 shows on its last row")
+
+      -- The cursor in a covered cell highlights the whole region.
+      local ns = vim.api.nvim_get_namespaces()[NS]
+      local active = 0
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(sess.workspace.buf, ns, 0, -1, { details = true })) do
+        if m[4].hl_group == "SpecioCellActive" then
+          active = active + 1
+        end
+      end
+      h.assert.eq(active, 9, "C3:E5 is 3 x 3 cells")
+
+      -- Copying a covered cell copies its merged cell's value, as before; the view only
+      -- changes how the region is drawn.
+      local copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      h.assert.eq(copied, "Block C3:E5")
+      h.assert.eq({ wb:current_abs_coords() }, { 3, 3 }, "the cursor stays on D4 itself")
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

@@ -524,6 +524,22 @@ merge:
 Navigation stays per logical cell, as today. When the cursor is anywhere in a merge, the whole
 region gets `SpecioCellActive`, and the formula bar names the real cell plus its anchor and range.
 
+*As built (C2):*
+
+- Per render, each visible region is laid out once: the anchor's text (formatted, wrapped when
+  its style wraps) is placed over the region's full width and height. Every visible cell of
+  the region shows its own slice of that layout, so a region scrolled half off screen, or cut
+  by the frozen edge, shows the right part. The frozen separator replaces the boundary cell it
+  sits on.
+- Offsets are exact for the first 1,024 columns and 256 rows of a region; past that, columns
+  count at the default width and rows as one line. Only text that long notices.
+- The anchor's style (fill, font) covers the region. Each edge cell keeps its own borders, and
+  the boundary beside a filled region hides its gridline, as Excel does.
+- Merged cells never size rows, as in Excel, and never overflow.
+- When the anchor's page is not loaded, its text comes from the preview every covered cell
+  carries, unformatted, and the covered cell's own style is used.
+- Copying or inspecting a covered cell still gives its merged cell's value, as before.
+
 ### 7.6 Frozen panes
 
 - **Source.** `<pane state="frozen" | "frozenSplit">` is a freeze. The frozen band consists of:
@@ -932,7 +948,7 @@ Gate: render budgets.
 
 - **C1.** Pane parsing semantics, four-region composition, pinned pages, and narrow degradation.
   *Done* (§7.6, as built).
-- **C2.** Merged-region layout.
+- **C2.** Merged-region layout. *Done* (§7.5, as built).
 - **C3.** Hidden rows and columns, and reveal.
 - **C4.** Viewer overrides, commands, keymaps, and `reset-view`.
 - **C5.** Navigation, selection, copy and export across panes and hidden dimensions.

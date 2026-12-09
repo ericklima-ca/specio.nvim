@@ -146,7 +146,8 @@ end
 ---@param cell specio.grid.CellView
 ---@return boolean
 function M.can_overflow(cell, wrapping)
-  if cell.text == "" or cell.numeric or cell.hl or cell.kind ~= "string" then
+  if cell.text == "" or cell.numeric or cell.hl or cell.kind ~= "string" or cell.merged then
+    -- A merged region is the text's whole space.
     return false
   end
   local st = cell.style
@@ -173,6 +174,37 @@ local function spaces(n)
     SPACES[n] = sp
   end
   return sp
+end
+
+---The display cells `x`..`x + w - 1` of `str`, padded to exactly `w` cells. A wide character
+---cut by either edge becomes spaces, so columns stay aligned.
+---@param str string
+---@param x integer 0-based display column
+---@param w integer
+---@return string
+function M.slice_display(str, x, w)
+  if w <= 0 then
+    return ""
+  end
+  if not str:find("[\128-\255]") then
+    local sub = str:sub(x + 1, x + w)
+    return sub .. spaces(w - #sub)
+  end
+  local out, col = {}, 0
+  for _, ch in ipairs(vim.fn.split(str, "\\zs")) do
+    if col >= x + w then
+      break
+    end
+    local cw = vim.fn.strdisplaywidth(ch)
+    if col >= x and col + cw <= x + w then
+      out[#out + 1] = ch
+    elseif col + cw > x then
+      out[#out + 1] = spaces(math.min(col + cw, x + w) - math.max(col, x))
+    end
+    col = col + cw
+  end
+  local sub = table.concat(out)
+  return sub .. spaces(w - dwidth(sub))
 end
 
 ---Excel's General number display for `width` cells (at most 11 characters): fewer decimals
@@ -361,6 +393,26 @@ local function plan_overflow(spec, views)
   return owner
 end
 
+-- (own style, region style) -> own style with the region's fill; weak so styles can go.
+local FILL_MEMO = setmetatable({}, { __mode = "k" })
+local NO_STYLE = {}
+
+---`own` with the fill of the merged region `region` it belongs to.
+local function with_fill(own, region)
+  local key = own or NO_STYLE
+  local by_region = FILL_MEMO[key]
+  if not by_region then
+    by_region = setmetatable({}, { __mode = "k" })
+    FILL_MEMO[key] = by_region
+  end
+  local hit = by_region[region]
+  if not hit then
+    hit = vim.tbl_extend("force", own or {}, { bg = region.bg, pattern = region.pattern })
+    by_region[region] = hit
+  end
+  return hit
+end
+
 ---Compose one physical line of a row.
 ---@param spec specio.grid.RowSpec
 ---@param views (specio.grid.CellView|false)[] what each visible column shows on this line
@@ -393,16 +445,34 @@ local function compose_line(spec, views, owner, line, gutter, marks)
   local n = #cols
   local blank_run -- end of the last gridline mark while only unstyled blank cells follow it
 
+  -- Merged regions on this line: { id, x, slice, style } per visible column, or false.
+  local merges = {}
+  if spec.merge then
+    for j, col in ipairs(cols) do
+      merges[j] = spec.merge(col.index, line) or false
+    end
+  end
+  ---Style a boundary sees on side `j`: the cell's own, with its merged region's fill, since
+  ---the anchor's fill covers the whole region while each edge cell keeps its own borders.
+  local function side_style(j)
+    local v = views[j]
+    local own = v and v.style or nil
+    local m = merges[j]
+    local region = m and m.style
+    if not (region and region.bg) or own == region then
+      return own
+    end
+    return with_fill(own, region)
+  end
+
   local function edge(i)
-    local left = views[i]
-    local right = views[i + 1]
     local e
     if spec.chrome_after and i == spec.chrome_after and i > 0 and i < n then
       e = { glyph = spec.chrome_glyph, kind = "chrome" }
     else
       e = borders.vertical({
-        left = left and left.style or nil,
-        right = right and right.style or nil,
+        left = side_style(i),
+        right = side_style(i + 1),
         gridlines = spec.gridlines,
         unicode = spec.unicode,
       })
@@ -435,17 +505,51 @@ local function compose_line(spec, views, owner, line, gutter, marks)
     end
   end
 
+  local frozen_n = spec.frozen_cols or 0
+
   edge(0)
   local first_byte = pos
   local i = 1
   while i <= n do
     local o = owner[i]
     local k = i
-    while k < n and owner[k + 1] == o do
-      k = k + 1
+    local m = merges[i]
+    if m then
+      -- Visible columns of one merged region form a run, split only at the frozen edge.
+      while k < n and merges[k + 1] and merges[k + 1].id == m.id and k ~= frozen_n do
+        k = k + 1
+      end
+    else
+      while k < n and owner[k + 1] == o do
+        k = k + 1
+      end
     end
     local cell = views[o]
-    if k == i then
+    if m then
+      blank_run = nil
+      local starts, width = {}, 0
+      for j = i, k do
+        starts[j] = width
+        width = width + cols[j].size + ((j < k) and 1 or 0)
+      end
+      local seg = m.slice(m.x, width)
+      local s = pos
+      push(seg)
+      local offsets = display_offsets(seg)
+      for j = i, k do
+        local ds, de = starts[j], starts[j] + cols[j].size
+        local rect = { s = s + offsets[ds + 1], e = s + offsets[de + 1] }
+        rects[cols[j].index] = rect
+        spans[cols[j].index] = rect
+      end
+      -- The region's style (the anchor's): its fill runs through the inner boundaries.
+      if m.style and spec.style_hl then
+        mark(s, pos, spec.style_hl(m.style), 100)
+      end
+      if m.hl then
+        mark(s, pos, m.hl, 110)
+      end
+    elseif k == i then
       local col = cols[i]
       local s = pos
       if not cell then

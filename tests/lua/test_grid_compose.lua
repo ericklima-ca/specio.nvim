@@ -347,4 +347,65 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(marks[2].s, 9, "the second column mark still starts at F")
     h.assert.eq(marks[3].hl, "SpecioFrozenSeparator")
   end)
+
+  h.it("slices display text by cells, keeping wide characters whole", function()
+    h.assert.eq(compose.slice_display("abcdef", 2, 3), "cde")
+    h.assert.eq(compose.slice_display("ab", 1, 4), "b   ")
+    h.assert.eq(compose.slice_display("数据x", 1, 3), " 据", "a cut wide character becomes a space")
+    h.assert.eq(compose.slice_display("数据x", 0, 3), "数 ")
+  end)
+
+  h.it("paints a merged region as one run with no inner boundaries", function()
+    local text = "  Title   "
+    local function merge(c)
+      if c <= 2 then
+        return {
+          id = "A1:C1",
+          x = c * 4,
+          slice = function(x, w)
+            return compose.slice_display(text, x, w)
+          end,
+        }
+      end
+    end
+    local cells = { [0] = cellv("Title", { merged = true }), [1] = cellv("", { merged = true }) }
+    cells[2] = cellv("", { merged = true })
+    cells[3] = cellv("x")
+    local row = compose.row(spec(cols_of(4, 3), cells, { merge = merge }))
+    h.assert.eq(row.lines[1], " 12 │  Title    │x  │")
+    h.assert.eq(row.rects[1], { s = 11, e = 14 }, "covered cells keep their own rects")
+
+    -- Scrolled so only B and C show: their part of the same text.
+    local part = compose.row(spec({ { index = 1, size = 3 }, { index = 2, size = 3 } }, cells, { merge = merge }))
+    h.assert.eq(part.lines[1], " 12 │tle    │")
+
+    -- A frozen edge splits the run; the separator takes the boundary's cell.
+    local split = compose.row(spec(cols_of(3, 3), cells, {
+      merge = merge,
+      frozen_cols = 1,
+      chrome_after = 1,
+      chrome_glyph = "┃",
+    }))
+    h.assert.eq(split.lines[1], " 12 │  T┃tle    │")
+  end)
+
+  h.it("gives a merged region's edges the region's fill, hiding gridlines there", function()
+    local fill = { bg = "#FCE4D6" }
+    local cells = { [0] = blank(), [1] = cellv("", { merged = true }) }
+    local row = compose.row(spec(cols_of(2, 3), cells, {
+      merge = function(c)
+        if c == 1 then
+          return {
+            id = "B1:B2",
+            x = 0,
+            style = fill,
+            slice = function(_, w)
+              return string.rep(" ", w)
+            end,
+          }
+        end
+      end,
+    }))
+    h.assert.eq(row.lines[1], " 12 │        ", "no gridline on either side of the filled region")
+  end)
 end)
