@@ -614,6 +614,7 @@ workbook = {
   initial_view = "spreadsheet",   -- existing
   show_formula_bar = true,        -- existing
   presentation = "source",        -- "source" | "compact" | "semantic"
+  locale = nil,                   -- month and day names, e.g. "pt_BR"; nil follows v:lc_time
   max_row_lines = 8,              -- cap for tall and wrapped rows
   reveal_hidden = false,          -- start with hidden rows and columns revealed
 },
@@ -807,10 +808,9 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 - **B3.** Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,
   sections, `[Color]`, built-in date and time ids 14–22 and 45–47, `@`, quoted and escaped
   literals (`"R$" #,##0.00`), and custom date and time codes built from `d`, `dd`, `m`, `mm`,
-  `mmm`, `yy`, `yyyy`, `h`, `hh`, `ss` and `AM/PM` (`dd/mm/yyyy`, `mmm/yy`). Excel names months
-  and days (`mmm`, `ddd`) in the viewer's system language when the code has no locale tag, so the
-  same file shows `ago/26` in Portuguese and `Aug/26` in English. Specio's choice (English only,
-  or a small locale table selected by an option or `[$-416]`-style tags) is open question Q8 (§15).
+  `mmm`, `yy`, `yyyy`, `h`, `hh`, `ss` and `AM/PM` (`dd/mm/yyyy`, `mmm/yy`). Month and day names
+  follow the locale, as decided in §15 Q8; the resolved locale travels to `specio-core` with the
+  session's presentation settings.
 - **B4.** Wrap, row heights, wrap hints, and the line map.
 - **B5.** Horizontal borders as underlines.
 - **B6.** Formula bar and Inspector presentation section.
@@ -852,8 +852,8 @@ Gate: render budgets.
 
 ## 15. Maintainer Decisions
 
-Decided on 2026-12-08: the recommendations below were accepted as written. Q4 and Q8 are still
-open.
+Decided on 2026-12-08: the recommendations below were accepted as written, and Q8 was decided
+the same day. Only Q4 is still open.
 
 1. **Grid origin in `source` mode: start at A1.** The initial scroll goes to the source
    `topLeftCell`, or to the used-range start when the sheet has none, as Excel does. Today's
@@ -872,8 +872,13 @@ open.
 6. **Hidden worksheets: listed, dimmed and marked `(hidden)`** in the tab bar, never removed.
 7. **F1 (columns beyond 500): ships now as a standalone fix**, on its own branch from `main`, ahead
    of A2.
-8. **Month and day names in custom date formats: open.** Excel uses the viewer's system
-   language for `mmm` and `ddd` when the code has no locale tag (`ago/26` in Portuguese, `Aug/26`
-   in English). Options: English only, as a documented difference; or a small built-in name
-   table chosen by an option, defaulting to the Neovim `v:lc_time` locale, with explicit
-   `[$-416]`-style tags taking precedence. Needed before B3.
+8. **Month and day names in custom date formats: follow the locale.** Excel uses the viewer's
+   system language for `mmm` and `ddd` when the code has no locale tag (`ago/26` in Portuguese,
+   `Aug/26` in English); Specio does the same. Precedence, highest first: an explicit locale tag
+   in the format code (`[$-416]`), the `workbook.locale` option, then Neovim's `v:lc_time`. Names
+   come from a small built-in table (English, Portuguese, Spanish, French, German, Italian);
+   any other locale falls back to English, and the Inspector shows the locale used. The option
+   exists because the system locale is often English on machines whose documents are not
+   (for example, `v:lc_time` set to `en_US.UTF-8` when viewing Portuguese or German workbooks).
+   Only names follow the locale: separators and digit grouping come from the format code itself,
+   as in Excel.
