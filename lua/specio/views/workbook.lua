@@ -1773,7 +1773,7 @@ function WorkbookView:_merge_layout(merge, size)
       return hit_line
     end
     local t = lines[k] or ""
-    local tw = vim.fn.strdisplaywidth(t)
+    local tw = t:find("[\128-\255]") and vim.fn.strdisplaywidth(t) or #t
     local lead
     if align == "right" then
       lead = width - tw - indent
@@ -1975,6 +1975,10 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           end,
           overflow = true,
           merge = function(c, line)
+            local wc = row_dto.cells and row_dto.cells[c + 1]
+            if not wc or not wc.merge or wc.merge == vim.NIL then
+              return nil -- the common case, checked inline: this runs for every cell
+            end
             local _, info = self:_merge_at(row_dto, c)
             if not info then
               return nil
@@ -2047,16 +2051,20 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           -- Horizontal source borders: underlines on the row's last line (design §7.2).
           local last = composed.line_rects[height]
           local below = (r + 1 < total_rows) and self:_get_cached_row(r + 1) or nil
+          local function merged(dto, c)
+            local wc = dto and dto.cells and dto.cells[c + 1]
+            return wc and wc.merge and wc.merge ~= vim.NIL and self:_merge_at(dto, c) or nil
+          end
           local runs = borders.horizontal_runs(#cols, function(i)
             local c = cols[i].index
-            local mb = self:_merge_at(row_dto, c)
+            local mb = merged(row_dto, c)
             if mb and r < mb.r2 then
               return nil -- no border between rows inside a merged region
             end
             return self:_style_at(row_dto, r, c)
           end, function(i)
             local c = cols[i].index
-            local mb = self:_merge_at(below, c)
+            local mb = merged(below, c)
             if mb and r + 1 > mb.r1 then
               return nil
             end

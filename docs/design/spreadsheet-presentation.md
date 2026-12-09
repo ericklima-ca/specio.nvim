@@ -539,6 +539,11 @@ region gets `SpecioCellActive`, and the formula bar names the real cell plus its
 - When the anchor's page is not loaded, its text comes from the preview every covered cell
   carries, unformatted, and the covered cell's own style is used.
 - Copying or inspecting a covered cell still gives its merged cell's value, as before.
+- Cost, on the benchmark's Merged sheet (about 144 regions on a 240x60 screen): medians of 5
+  alternating runs against the commit before C2 went from 0.391 to 0.495 ms per move at
+  80x24, and from 1.877 to 2.551 ms at 240x60. Other sheets stayed within run-to-run noise.
+  Checking for merges inline then brought a 240x60 render to 1.73-1.77 ms, against
+  1.33-1.64 ms before C2 (two short probe runs each, not the full benchmark).
 
 ### 7.6 Frozen panes
 
