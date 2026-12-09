@@ -8,6 +8,7 @@
 ---Line shape: `<gutter><edge0><cell1><edge1><cell2><edge2>…`, where `edge_i` is the boundary
 ---right of cell `i` and `edge0` the boundary left of the first visible cell.
 local borders = require("specio.ui.grid.borders")
+local wrap = require("specio.ui.grid.wrap")
 local text = require("specio.utils.text")
 
 local M = {}
@@ -144,13 +145,13 @@ end
 ---shrinks, fills or justifies.
 ---@param cell specio.grid.CellView
 ---@return boolean
-function M.can_overflow(cell)
+function M.can_overflow(cell, wrapping)
   if cell.text == "" or cell.numeric or cell.hl or cell.kind ~= "string" then
     return false
   end
   local st = cell.style
   if st then
-    if st.wrap or st.shrink then
+    if (st.wrap and wrapping ~= false) or st.shrink then
       return false
     end
     local h = st.halign
@@ -276,7 +277,7 @@ local function plan_overflow(spec, views)
   local frozen = spec.frozen_cols or 0
   for i = 1, n do
     local v = views[i]
-    if v and owner[i] == i and M.can_overflow(v) then
+    if v and owner[i] == i and M.can_overflow(v, spec.wrap) then
       local indent = (v.style and v.style.indent) or 0
       local need = dwidth(v.text) + indent
       local avail = cols[i].size
@@ -360,33 +361,37 @@ local function plan_overflow(spec, views)
   return owner
 end
 
----Compose one logical row on one line.
+---Compose one physical line of a row.
 ---@param spec specio.grid.RowSpec
----@return specio.grid.ComposedRow
-function M.row(spec)
-  local parts, marks, rects, spans = {}, {}, {}, {}
+---@param views (specio.grid.CellView|false)[] what each visible column shows on this line
+---@param owner integer[] overflow owners for this line
+---@param line integer 0-based line within the row
+---@param gutter string
+---@param marks specio.grid.Mark[] shared mark list (appended to)
+---@return string line, table rects, table spans, integer first_byte
+local function compose_line(spec, views, owner, line, gutter, marks)
+  local parts, rects, spans = {}, {}, {}
   local pos = 0
+  local first_mark = #marks + 1
   local function push(s)
     parts[#parts + 1] = s
     pos = pos + #s
   end
   local function mark(s, e, hl, prio)
     if hl and e > s then
-      marks[#marks + 1] = { line = 0, s = s, e = e, hl = hl, prio = prio }
+      marks[#marks + 1] = { line = line, s = s, e = e, hl = hl, prio = prio }
     end
   end
+  local function last_mark()
+    return #marks >= first_mark and marks[#marks] or nil
+  end
 
-  push(spec.gutter)
+  push(gutter)
   mark(0, pos, spec.gutter_hl, 105)
 
   local cols = spec.cols
   local n = #cols
   local blank_run -- end of the last gridline mark while only unstyled blank cells follow it
-  local views = {}
-  for i, col in ipairs(cols) do
-    views[i] = spec.cell(col.index) or false
-  end
-  local owner = plan_overflow(spec, views)
 
   local function edge(i)
     local left = views[i]
@@ -404,7 +409,7 @@ function M.row(spec)
     end
     local s = pos
     push(e.glyph)
-    local prev = marks[#marks]
+    local prev = last_mark()
     local extend = blank_run and prev and prev.hl == "SpecioGridLine" and prev.e == blank_run
     if e.kind == "grid" and extend then
       -- Only blank cells since the previous gridline: one mark spans them all, which looks
@@ -450,7 +455,7 @@ function M.row(spec)
         mark(s, pos, "SpecioLoading", 110)
       else
         local fitted, truncated = fit(cell, col.size, spec.ellipsis, spec.hash_numbers)
-        local last = marks[#marks]
+        local last = last_mark()
         local quiet = cell.text == "" and not cell.style and not cell.hl
         push(fitted)
         style_marks(cell, s, pos)
@@ -532,13 +537,140 @@ function M.row(spec)
     i = k + 1
   end
 
-  return {
-    lines = { table.concat(parts) },
+  return table.concat(parts), rects, spans, first_byte
+end
+
+local VALIGN_TOP = { top = true, justify = true, distributed = true }
+
+---First line (1-based) of `n` content lines in a row of `height` lines.
+local function vertical_offset(style, n, height)
+  local v = style and style.valign
+  if VALIGN_TOP[v or ""] then
+    return 1
+  elseif v == "center" then
+    return math.floor((height - n) / 2) + 1
+  end
+  return height - n + 1 -- Excel's default is bottom
+end
+
+---Whether `cell` wraps in this row.
+local function wraps(spec, cell)
+  return spec.wrap ~= false
+    and cell
+    and cell.style
+    and cell.style.wrap
+    and cell.kind == "string"
+    and cell.text ~= ""
+end
+
+---Compose one logical row on `spec.height` lines (1 by default).
+---@param spec specio.grid.RowSpec
+---@return specio.grid.ComposedRow
+function M.row(spec)
+  local cols = spec.cols
+  local views = {}
+  for i, col in ipairs(cols) do
+    views[i] = spec.cell(col.index) or false
+  end
+  local owner = plan_overflow(spec, views)
+  local height = math.max(1, spec.height or 1)
+  local marks = {}
+
+  if height == 1 then
+    local per_line = views
+    for i, v in ipairs(views) do
+      if wraps(spec, v) then
+        -- A one-line wrapped cell shows its first line and marks the rest as cut.
+        local width = math.max(1, cols[i].size - ((v.style and v.style.indent) or 0))
+        local lines = M.wrap_lines(spec, v, width, 2)
+        if per_line == views then
+          per_line = vim.list_extend({}, views)
+        end
+        per_line[i] = vim.tbl_extend("force", v, { text = lines[1], truncated = #lines > 1 })
+      end
+    end
+    local line, rects, spans, first_byte = compose_line(spec, per_line, owner, 0, spec.gutter, marks)
+    return {
+      lines = { line },
+      marks = marks,
+      rects = rects,
+      spans = spans,
+      line_rects = { rects },
+      line_spans = { spans },
+      first_byte = first_byte,
+    }
+  end
+
+  -- What each column shows on each line.
+  local grid = {}
+  local text_line = {}
+  for l = 1, height do
+    grid[l] = {}
+  end
+  for i, v in ipairs(views) do
+    if not v then
+      for l = 1, height do
+        grid[l][i] = (l == 1) and false or { text = "", kind = "blank" }
+      end
+    elseif wraps(spec, v) then
+      local width = math.max(1, cols[i].size - ((v.style and v.style.indent) or 0))
+      local lines = M.wrap_lines(spec, v, width, height + 1)
+      local shown = math.min(#lines, height)
+      local first = vertical_offset(v.style, shown, height)
+      for l = 1, height do
+        local k = l - first + 1
+        local piece = (k >= 1 and k <= shown) and lines[k] or ""
+        grid[l][i] = {
+          text = piece,
+          kind = "string",
+          style = v.style,
+          hl = v.hl,
+          truncated = k == shown and #lines > height,
+        }
+      end
+      text_line[i] = first
+    else
+      local at = vertical_offset(v.style, 1, height)
+      text_line[i] = at
+      for l = 1, height do
+        grid[l][i] = (l == at) and v or { text = "", kind = "blank", style = v.style }
+      end
+    end
+  end
+
+  local blank_gutter = string.rep(" ", #spec.gutter)
+  local out = {
+    lines = {},
     marks = marks,
-    rects = rects,
-    spans = spans,
-    first_byte = first_byte,
+    line_rects = {},
+    line_spans = {},
   }
+  for l = 1, height do
+    -- Overflow runs live on their owner's text line; elsewhere every cell stands alone.
+    local own = {}
+    for i = 1, #cols do
+      local o = owner[i]
+      own[i] = (o ~= i and text_line[o] == l) and o or i
+    end
+    local line, rects, spans, first_byte =
+      compose_line(spec, grid[l], own, l - 1, (l == 1) and spec.gutter or blank_gutter, marks)
+    out.lines[l] = line
+    out.line_rects[l] = rects
+    out.line_spans[l] = spans
+    out.first_byte = out.first_byte or first_byte
+  end
+  out.rects = out.line_rects[1]
+  out.spans = out.line_spans[1]
+  return out
+end
+
+---Wrapped lines of a cell: `spec.wrap_lines` when given (the view memoizes), else computed.
+---@return string[]
+function M.wrap_lines(spec, cell, width, max_lines)
+  if spec.wrap_lines then
+    return spec.wrap_lines(cell, width, max_lines)
+  end
+  return wrap.lines(cell.wrap_text or cell.text, width, max_lines)
 end
 
 ---Compose the column-letter header aligned with `M.row` output.

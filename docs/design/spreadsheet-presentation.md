@@ -299,7 +299,8 @@ Params: `{ session_id, sheet_index? }`. Result (sizes are in source units):
   - `style_id?`;
   - `formatted?`, the value rendered with its number format when supported, and
     `formatted_color?` for a `[Color]` section. Both need the `locale` param (B3);
-  - `text?`, multiline sanitized text, present only for wrap-enabled cells.
+  - `text?`, multiline sanitized text, present only for wrap-enabled text cells in requests
+    with a `locale` (B4).
 - `WorkbookViewportData` gains:
   - `styles: { [style_id]: PresentationStyleDto }`, holding only the styles referenced in this
     response. This keeps it stateless and bounded per page;
@@ -490,6 +491,23 @@ Text is the `formatted` value if present, else the existing display value.
 - The physical line map `{ abs_row, first_line, height }` plus per-line column spans
   `{ abs_col, byte_start, byte_end, display_col }` drive cursor placement on the first line of the
   active row, overlays, and future mouse support.
+
+*As built (B4):*
+
+- **No `wrap_hints`.** Excel writes `ht` for every row whose height differs from the sheet
+  default, auto-fitted wrapped rows included, so a row's source height usually comes with its
+  page. Only rows without `ht` size themselves from their wrapped cells, and those cells are in
+  the loaded column windows: that is the whole row unless the sheet is wider than 500 columns.
+  The core sends multiline `text` only for wrap-enabled text cells in source requests.
+- **Vertical placement.** Cells that do not wrap sit on the line their vertical alignment picks,
+  bottom by default as in Excel. Overflowing text spills along that line only.
+- **Cuts.** A wrapped cell whose lines do not fit its row (an explicit height, the
+  `max_row_lines` cap, or the window bottom) shows `…` on its last visible line.
+- `compose.row` returns `line_rects` and `line_spans` per physical line, and the view keeps
+  heights per row (`_row_lines`), dropped when data, widths or styles change.
+  `axis.follow_variable` measures at most one screen of rows.
+- `compact` keeps one line per row and never wraps; text in a wrap-enabled cell may overflow
+  there instead.
 
 ### 7.5 Merged cells
 
@@ -871,7 +889,9 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   `mmm`, `yy`, `yyyy`, `h`, `hh`, `ss` and `AM/PM` (`dd/mm/yyyy`, `mmm/yy`). Month and day names
   follow the locale, as decided in §15 Q8; the resolved locale travels to `specio-core` with the
   session's presentation settings.
-- **B4.** Wrap, row heights, wrap hints, and the line map.
+- **B4.** Wrap, row heights, wrap hints, and the line map. *Done* without wrap hints (§7.4,
+  as built). Per-move times stayed within run-to-run noise on the benchmark workbook, which has
+  no wrapped cells.
 - **B5.** Horizontal borders as underlines.
 - **B6.** Formula bar and Inspector presentation section.
 

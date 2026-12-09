@@ -223,6 +223,19 @@ fn wrap_and_alignment_resolve() {
     assert!(w.wrap);
     assert_eq!(w.valign.as_deref(), Some("top"));
     assert_eq!(ws.style_id_at(1, 0), 0, "A2 is unwrapped and unstyled");
+
+    // Source windows carry multiline text for wrapped cells only.
+    use specio_core::models::numfmt::Locale;
+    let vp = ws.viewport_abs(0, 2, 0, 4, 256, Some(&Locale::EN_US));
+    let b1 = &vp.rows[0].cells[1];
+    assert_eq!(b1.text.as_deref(), Some("line one\nline two\nline three"));
+    assert!(
+        !b1.cell.display.contains('\n'),
+        "the single-line display stays single-line"
+    );
+    assert!(vp.rows[1].cells[0].text.is_none(), "A2 does not wrap");
+    let plain = ws.viewport_abs(0, 2, 0, 4, 256, None);
+    assert!(plain.rows[0].cells.iter().all(|c| c.text.is_none()));
 }
 
 #[test]

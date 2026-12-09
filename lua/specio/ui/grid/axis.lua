@@ -97,6 +97,40 @@ function M.visible(axis, offset)
   return shown
 end
 
+---Keep `cursor` on screen when rows have different heights (in lines): scroll down only as
+---far as needed for the cursor row to fit below `offset`, and up to the cursor when it is
+---above. A row taller than the screen is shown from its top. Only rows between `offset` and
+---`cursor` are measured.
+---@param count integer
+---@param cursor integer
+---@param offset integer
+---@param span integer lines on screen
+---@param height fun(row: integer): integer
+---@return integer cursor, integer offset
+function M.follow_variable(count, cursor, offset, span, height)
+  if count <= 0 then
+    return 0, 0
+  end
+  cursor = math.max(0, math.min(count - 1, cursor))
+  offset = math.max(0, math.min(count - 1, offset))
+  if cursor < offset then
+    return cursor, cursor
+  end
+  if cursor - offset >= span then
+    -- Far below: at most `span` rows can be on screen, so start from there.
+    offset = cursor - span + 1
+  end
+  local used = 0
+  for r = offset, cursor do
+    used = used + height(r)
+  end
+  while used > span and offset < cursor do
+    used = used - height(offset)
+    offset = offset + 1
+  end
+  return cursor, offset
+end
+
 ---Move `cursor` by `delta` shown tracks, skipping hidden (size 0) ones. Stops at the last
 ---shown track in that direction; stays put when there is none.
 ---@param axis specio.grid.Axis

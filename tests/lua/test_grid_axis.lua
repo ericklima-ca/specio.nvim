@@ -242,4 +242,23 @@ h.describe("specio.ui.grid.axis", function()
     h.assert.eq(axis.visible(a, 1)[1].index, 3)
     h.assert.eq({ axis.page_forward(a, 0, 0) }, { 5, 5 })
   end)
+
+  h.it("follow_variable keeps tall rows on screen with the least scrolling", function()
+    local heights = { [0] = 1, 3, 1, 4, 1, 1 }
+    local function hf(r)
+      return heights[r] or 1
+    end
+    h.assert.eq({ axis.follow_variable(6, 2, 0, 5, hf) }, { 2, 0 }, "1 + 3 + 1 fits in 5")
+    h.assert.eq({ axis.follow_variable(6, 3, 0, 5, hf) }, { 3, 2 }, "1 + 4 needs offset 2")
+    h.assert.eq({ axis.follow_variable(6, 3, 0, 3, hf) }, { 3, 3 }, "a row taller than the screen")
+    h.assert.eq({ axis.follow_variable(6, 1, 3, 5, hf) }, { 1, 1 }, "up to the cursor")
+    h.assert.eq({ axis.follow_variable(6, 9, 0, 5, hf) }, { 5, 4 }, "clamped to the last row")
+    h.assert.eq({ axis.follow_variable(0, 3, 2, 5, hf) }, { 0, 0 })
+    local calls = 0
+    axis.follow_variable(1000000, 999999, 0, 40, function()
+      calls = calls + 1
+      return 1
+    end)
+    h.assert.truthy(calls <= 80, "measures about one screen of rows, not the sheet")
+  end)
 end)

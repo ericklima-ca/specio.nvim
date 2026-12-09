@@ -2,6 +2,7 @@ local axis = require("specio.ui.grid.axis")
 local borders = require("specio.ui.grid.borders")
 local compose = require("specio.ui.grid.compose")
 local grid_style = require("specio.ui.grid.style")
+local grid_wrap = require("specio.ui.grid.wrap")
 local config = require("specio.config")
 local help_ui = require("specio.ui.help")
 local highlights = require("specio.ui.highlights")
@@ -147,6 +148,7 @@ end
 function WorkbookView:invalidate_cache()
   self.pages:clear()
   self.columns = {}
+  self:_invalidate_heights()
 end
 
 ---Release resources shared across sessions (generated source-style groups).
@@ -433,8 +435,20 @@ end
 
 function WorkbookView:clamp_cursor()
   local body_h, win_w = self:_metrics()
-  self.cursor_rel_row, self.row_offset =
-    axis.follow_uniform(self:row_count(), self.cursor_rel_row, self.row_offset, body_h)
+  if self:presentation() == "source" then
+    self.cursor_rel_row, self.row_offset = axis.follow_variable(
+      self:row_count(),
+      self.cursor_rel_row,
+      self.row_offset,
+      body_h,
+      function(r)
+        return self:_row_lines(r)
+      end
+    )
+  else
+    self.cursor_rel_row, self.row_offset =
+      axis.follow_uniform(self:row_count(), self.cursor_rel_row, self.row_offset, body_h)
+  end
   local cols = self:_col_axis(win_w)
   if self:_absolute() then
     -- Hidden columns are zero wide; the cursor rests on the nearest shown one.
@@ -445,6 +459,78 @@ end
 
 function WorkbookView:_get_cached_row(rel_row)
   return self.pages:row(rel_row)
+end
+
+---Forget computed row heights and wrapped lines (data, widths or mode changed).
+function WorkbookView:_invalidate_heights()
+  self._heights = {}
+  self._wrap_memo = {}
+  self._wrap_memo_size = 0
+end
+
+---Wrapped lines of a cell, memoized by text and width.
+---@return string[]
+function WorkbookView:_wrapped(cell, width, max_lines)
+  local src = cell.wrap_text or cell.text
+  local key = width .. ":" .. max_lines .. ":" .. src
+  local memo = self._wrap_memo or {}
+  local hit = memo[key]
+  if hit then
+    return hit
+  end
+  if (self._wrap_memo_size or 0) > 4096 then
+    memo, self._wrap_memo_size = {}, 0
+  end
+  hit = grid_wrap.lines(src, width, max_lines)
+  memo[key] = hit
+  self._wrap_memo = memo
+  self._wrap_memo_size = (self._wrap_memo_size or 0) + 1
+  return hit
+end
+
+---Lines a row occupies in `source` view (design §7.1, §7.4): its source height when the file
+---states one, else what its wrapped cells need, capped by `workbook.max_row_lines`. Rows not
+---loaded yet count as one line.
+---@param r integer absolute row
+---@return integer
+function WorkbookView:_row_lines(r)
+  if self:presentation() ~= "source" then
+    return 1
+  end
+  local cache = self._heights
+  if not cache then
+    self:_invalidate_heights()
+    cache = self._heights
+  end
+  local hit = cache[r]
+  if hit then
+    return hit
+  end
+  local row = self:_get_cached_row(r)
+  if not row then
+    return 1
+  end
+  local cap = config.get().workbook.max_row_lines
+  local lines = 1
+  local ht = row.height_pt ~= vim.NIL and row.height_pt or nil
+  if ht then
+    local lay = self.sheet_layout and self.sheet_layout.layout
+    local default = (lay and lay.default_row_height ~= vim.NIL and lay.default_row_height) or 15
+    lines = math.floor(ht / math.max(1, default) + 0.5)
+  else
+    for _, wc in ipairs(row.cells or {}) do
+      local st = wc.style_id and self.styles[tonumber(wc.style_id)]
+      if st and st.wrap and wc.text and wc.text ~= vim.NIL then
+        local width = self:_source_col_width(wc.abs_col) - (st.indent or 0)
+        if width > 0 then
+          lines = math.max(lines, #self:_wrapped({ wrap_text = wc.text }, width, cap + 1))
+        end
+      end
+    end
+  end
+  lines = math.max(1, math.min(cap, lines))
+  cache[r] = lines
+  return lines
 end
 
 function WorkbookView:_get_cached_cell(rel_row, rel_col)
@@ -542,6 +628,8 @@ function WorkbookView:ensure_viewport_loaded()
           self.styles[tonumber(id)] = style
         end
       end
+      -- New rows and styles can change row heights.
+      self:_invalidate_heights()
       self.error_message = nil
       self.session.stale = res.stale == true
       if self.session.active_view == "workbook" then
@@ -1067,6 +1155,8 @@ function WorkbookView:_cell_view(row_dto, r, c)
     numeric = numeric,
     -- General numbers adapt to the column width (design §7.3).
     general = numeric and formatted == nil and not has_format and (kind == "integer" or kind == "float"),
+    -- Newlines kept, for wrap-enabled cells (B4).
+    wrap_text = wc.text ~= vim.NIL and wc.text or nil,
   }
   if view.general and self._render_decimal == "," then
     view.text = view.text:gsub("%.", ",")
@@ -1173,17 +1263,21 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   end
   local padding_row = { cells = {} }
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
-  for i = 0, body_h - 1 do
-    local r = self.row_offset + i
+  local wrapping = mode == "source"
+  local r = self.row_offset
+  local lines_left = body_h
+  while lines_left > 0 do
     local lnum = #lines
     if r >= MAX_EXCEL_ROWS then
       table.insert(lines, "")
+      lines_left = lines_left - 1
     else
       local is_active_row = r == self.cursor_rel_row
       local number = text.fit_cell(tostring(r + 1), digits, "right", g.ellipsis, false)
       local gutter = " " .. number .. " "
       local gutter_hl = is_active_row and "SpecioRowHeaderActive" or "SpecioRowNumber"
       local row_dto = (r >= total_rows) and padding_row or self:_get_cached_row(r)
+      local used = 1
       if row_dto == padding_row and padding_cache and not is_active_row then
         table.insert(lines, gutter .. padding_cache.rest)
         add_mark(lnum, 0, #gutter, gutter_hl, 105)
@@ -1196,10 +1290,18 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
         add_mark(lnum, 0, #gutter, gutter_hl, 105)
         add_mark(lnum, #gutter + 1, #gutter + 1 + #load_s, "SpecioLoading", 110)
       else
+        -- A row taller than the space left is cut at the bottom of the window.
+        local height = math.min(self:_row_lines(r), lines_left)
+        used = height
         local composed = compose.row({
           cols = cols,
           cell = function(c)
             return self:_cell_view(row_dto, r, c)
+          end,
+          height = height,
+          wrap = wrapping,
+          wrap_lines = function(cell, width, max_lines)
+            return self:_wrapped(cell, width, max_lines)
           end,
           overflow = true,
           hash_numbers = mode == "source",
@@ -1222,13 +1324,45 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           border_hl = border_hl,
           fill_hl = grid_style.fill_group,
         })
-        local line = composed.lines[1]
-        table.insert(lines, line)
+        for _, line in ipairs(composed.lines) do
+          table.insert(lines, line)
+        end
         for _, m in ipairs(composed.marks) do
           add_mark(lnum + m.line, m.s, m.e, m.hl, m.prio)
         end
+        for li, rects in ipairs(composed.line_rects) do
+          local at = lnum + li - 1
+          local spans = composed.line_spans[li]
+          for _, col in ipairs(cols) do
+            local c = col.index
+            local rect = rects[c]
+            local match_idx = self.search_match_map[string.format("%d:%d", r, c)]
+            if match_idx and rect then
+              -- A match covers its cell's own text, overflow included.
+              local span = spans[c] or rect
+              local current = match_idx == self.current_match_idx
+              add_mark(at, span.s, span.e, current and "SpecioMatchCurrent" or "SpecioMatch", 130)
+            end
+            if rect and sel and r >= sel.r1 and r <= sel.r2 and c >= sel.c1 and c <= sel.c2 then
+              add_mark(at, rect.s, rect.e, "SpecioSelection", 140)
+            end
+            if rect and is_active_row and c == self.cursor_rel_col then
+              add_mark(at, rect.s, rect.e, "SpecioCellActive", 150)
+              if li == 1 then
+                active_byte_col = rect.s
+              end
+            end
+          end
+          if is_active_row then
+            add_mark(at, 0, #composed.lines[li], "SpecioRowActive", 90)
+          end
+        end
+        if is_active_row and active_byte_col == 1 then
+          active_byte_col = composed.first_byte
+        end
         if row_dto == padding_row and not is_active_row then
           -- Gutters share one width per render, so the rest of the row is reusable as is.
+          local line = composed.lines[1]
           local marks = {}
           for _, m in ipairs(composed.marks) do
             if m.s >= #gutter then
@@ -1237,35 +1371,13 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           end
           padding_cache = { rest = line:sub(#gutter + 1), marks = marks }
         end
-        for _, col in ipairs(cols) do
-          local rect = composed.rects[col.index]
-          local match_idx = self.search_match_map[string.format("%d:%d", r, col.index)]
-          if match_idx then
-            -- A match covers its cell's own text, overflow included.
-            local span = composed.spans[col.index] or rect
-            local current = match_idx == self.current_match_idx
-            add_mark(lnum, span.s, span.e, current and "SpecioMatchCurrent" or "SpecioMatch", 130)
-          end
-          local c = col.index
-          if sel and r >= sel.r1 and r <= sel.r2 and c >= sel.c1 and c <= sel.c2 then
-            add_mark(lnum, rect.s, rect.e, "SpecioSelection", 140)
-          end
-          if is_active_row and col.index == self.cursor_rel_col then
-            add_mark(lnum, rect.s, rect.e, "SpecioCellActive", 150)
-            active_byte_col = rect.s
-          end
-        end
-        if is_active_row then
-          add_mark(lnum, 0, #line, "SpecioRowActive", 90)
-          if active_byte_col == 1 then
-            active_byte_col = composed.first_byte
-          end
-        end
       end
       if is_active_row then
         cursor_line = lnum + 1
       end
+      lines_left = lines_left - used
     end
+    r = r + 1
   end
   self._render_counts = nil
   return total_rows, active_byte_col, cursor_line
@@ -1396,6 +1508,8 @@ function WorkbookView:resize_current_column(delta)
     local cur = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
     self.col_widths[abs_col] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
   end
+  -- Wrapped rows reflow to the new width.
+  self:_invalidate_heights()
   self:clamp_cursor()
   self:render()
   -- Columns past the loaded window(s) may have come into view.

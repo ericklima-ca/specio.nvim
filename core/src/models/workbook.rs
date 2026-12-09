@@ -233,6 +233,9 @@ pub struct WorkbookViewportCell {
     /// `#RRGGBB` from a `[Color]` section of the number format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formatted_color: Option<String>,
+    /// Multiline sanitized text of a wrap-enabled text cell, newlines kept (B4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -643,9 +646,16 @@ impl WorksheetData {
                         styles.insert(style_id, style.clone());
                     }
                 }
-                let (mut formatted, mut formatted_color) = (None, None);
+                let (mut formatted, mut formatted_color, mut text) = (None, None, None);
                 if let (Some(loc), Some(entry)) = (locale, self.cells.get(&(abs_row, abs_col))) {
                     let style = self.styles.get(style_id);
+                    let wraps = style.is_some_and(|s| s.wrap);
+                    if wraps && entry.value.kind == CellKind::String && !entry.value.raw.is_empty()
+                    {
+                        // The single-line display folds newlines; wrapped cells need them.
+                        let (clean, _) = sanitize_multiline(&entry.value.raw, max_cell_chars * 4);
+                        text = Some(clean);
+                    }
                     let id = style.and_then(|s| s.num_fmt_id);
                     let code = style.and_then(|s| s.num_fmt.as_deref());
                     if id.is_some() || code.is_some() {
@@ -667,6 +677,7 @@ impl WorksheetData {
                     style_id,
                     formatted,
                     formatted_color,
+                    text,
                 });
             }
             let spec = self.layout.row_spec(abs_row);

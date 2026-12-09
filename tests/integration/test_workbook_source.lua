@@ -407,6 +407,55 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("wraps source-wrapped cells into tall rows and moves by logical row", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Wrap")
+      local lines = buf_lines(sess)
+      local first
+      for i, l in ipairs(lines) do
+        if l:match("^%s+1 │") then
+          first = i
+        end
+      end
+      h.assert.truthy(first, "row 1 is drawn")
+      h.assert.matches(lines[first], "│A long%s+│line one")
+      h.assert.matches(lines[first + 1], "^%s+│sentence that│line two")
+      h.assert.matches(lines[first + 5], "│of text%.")
+      h.assert.matches(lines[first + 6], "^%s+2 │not wrapped", "row 2 follows the six lines of row 1")
+      h.assert.eq(wb:_row_lines(0), 6)
+
+      -- j moves to the next logical row and the cursor sits on its first line.
+      wb:move_rows(1)
+      h.assert.eq({ wb:current_abs_coords() }, { 1, 0 })
+      h.assert.eq(vim.api.nvim_win_get_cursor(sess.workspace.win)[1], first + 6)
+      wb:move_rows(-1)
+      h.assert.eq(vim.api.nvim_win_get_cursor(sess.workspace.win)[1], first)
+
+      -- A narrower column reflows the row.
+      h.assert.truthy(wb:jump_to_ref("B1"))
+      wb:resize_current_column(-4)
+      h.assert.truthy(wb:_row_lines(0) >= 6)
+    end)
+  end)
+
+  h.it("gives rows their source height and caps it with max_row_lines", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "Dims")
+      h.assert.eq(wb:_row_lines(1), 3, "ht 45 on a 15-point default is 3 lines")
+      h.assert.eq(wb:_row_lines(0), 1)
+    end)
+    with_session({ workbook = { max_row_lines = 4 } }, function(sess)
+      local wb = select(sess, "Wrap")
+      h.assert.eq(wb:_row_lines(0), 4, "capped")
+      local text = table.concat(buf_lines(sess), "\n")
+      h.assert.matches(text, "inside a…", "the cut is marked")
+    end)
+    with_session({ workbook = { presentation = "compact" } }, function(sess)
+      local wb = select(sess, "Wrap")
+      h.assert.eq(wb:_row_lines(0), 1, "compact keeps one line per row")
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

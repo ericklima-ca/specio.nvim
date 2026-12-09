@@ -269,4 +269,39 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(row.lines[1], " 12  数据分析报告   ")
     h.assert.eq(vim.fn.strdisplaywidth(row.lines[1]), 5 + 4 * 3 + 2 + 1)
   end)
+
+  h.it("composes tall rows: wrapped cells on top, others at the bottom", function()
+    local wrapped = cellv("aa bb cc", { style = { wrap = true, valign = "top" } })
+    local plain = cellv("x")
+    local row = over({ { index = 0, size = 3 }, { index = 1, size = 3 } }, {
+      [0] = wrapped,
+      [1] = plain,
+    }, { height = 3 })
+    h.assert.eq(row.lines, { " 12  aa      ", "     bb      ", "     cc  x   " })
+    h.assert.eq(#row.line_rects, 3)
+    h.assert.eq(row.line_rects[3][1], { s = 9, e = 12 })
+    -- Excel's default vertical alignment is bottom; center sits in the middle.
+    local mid = over(cols_of(1), { [0] = cellv("y", { style = { valign = "center" } }) }, { height = 3 })
+    h.assert.eq(mid.lines, { " 12       ", "     y    ", "          " })
+  end)
+
+  h.it("cuts wrapped text that does not fit its row and marks the cut", function()
+    local wrapped = cellv("aa bb cc dd", { style = { wrap = true, valign = "top" } })
+    local row = over({ { index = 0, size = 3 } }, { [0] = wrapped }, { height = 2 })
+    h.assert.eq(row.lines, { " 12  aa  ", "     bb… " })
+    h.assert.eq(#marks_with(row, "SpecioCellTruncated"), 1)
+    local one = over({ { index = 0, size = 3 } }, { [0] = wrapped })
+    h.assert.eq(one.lines, { " 12  aa… " }, "a one-line row shows the first wrapped line")
+  end)
+
+  h.it("overflows on the owner's text line only", function()
+    local row = over(cols_of(2), { [0] = cellv("abcdefg"), [1] = blank() }, { height = 2 })
+    h.assert.eq(row.lines, { " 12            ", "     abcdefg   " })
+  end)
+
+  h.it("does not wrap in compact view, where text may overflow instead", function()
+    local wrapped = cellv("aa bb cc", { style = { wrap = true } })
+    local row = over(cols_of(2), { [0] = wrapped, [1] = blank() }, { wrap = false })
+    h.assert.eq(row.lines, { " 12  aa bb cc  " })
+  end)
 end)
