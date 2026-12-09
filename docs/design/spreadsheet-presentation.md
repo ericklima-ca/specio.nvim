@@ -816,6 +816,23 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 
   Exit criteria: ADR-009 gates G1–G3 answered and benchmarks within budget.
 
+  *Done:* `lua/specio/ui/grid/borders.lua` and `compose.lua` build each row as gutter, then
+  cells separated by one boundary column each. Hidden and zero-width columns are size-0
+  tracks that `axis` skips (`step`, `nearest_shown`). `semantic` keeps the old renderer and
+  matches every A1 golden (G5). An older core without `presentation_version` falls back to
+  `semantic`. G3, medians of 5 interleaved runs against `07925e9` on the large workbook:
+
+  | Measure | Before | After |
+  |---|---|---|
+  | "Wide" move, 240×60 | 1.98 ms | 2.35 ms (1.19×) |
+  | "Wide" horizontal page, 240×60 | 1.89 ms | 2.77 ms |
+  | "Merged" move, 240×60 | 0.97 ms | 1.12 ms |
+  | Small workbook move, 80×24 | 0.17 ms | 0.33 ms |
+  | Jump to row 50001 + page, 80×24 | 0.59 ms | 1.41 ms |
+
+  Open time, page sizes and RSS stayed within run-to-run noise. Every per-move cost is inside
+  budget; the small-workbook move doubled but stays far under the 2 ms data-move budget.
+
 **Delivery B: text rendering and source styles**
 
 - **B1.** Alignment and overflow.

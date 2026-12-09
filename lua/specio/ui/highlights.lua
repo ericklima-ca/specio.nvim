@@ -28,6 +28,18 @@ local DEFINITIONS = {
   SpecioFormula = { link = "Function", default = true },
   SpecioSheetActive = { link = "PmenuSel", default = true },
   SpecioSheetInactive = { link = "Comment", default = true },
+  SpecioSheetHidden = { link = "NonText", default = true },
+
+  -- Spreadsheet grid chrome (ADR-009). Viewer elements only; source colors are separate.
+  SpecioGridLine = { link = "NonText", default = true },
+  SpecioGridBorder = { link = "Normal", default = true },
+  SpecioFrozenSeparator = { link = "WinSeparator", default = true },
+  SpecioRowHeaderActive = { link = "CursorLineNr", default = true },
+  SpecioColumnHeaderActive = { link = "SpecioHeaderActive", default = true },
+  SpecioCellTruncated = { link = "NonText", default = true },
+  SpecioCellContinuation = { link = "NonText", default = true },
+  SpecioFormulaBar = { link = "Normal", default = true },
+  SpecioHidden = { link = "DiagnosticHint", default = true },
 
   -- Selection, focus & search
   SpecioRowActive = { link = "CursorLine", default = true },

@@ -1,4 +1,6 @@
 local axis = require("specio.ui.grid.axis")
+local borders = require("specio.ui.grid.borders")
+local compose = require("specio.ui.grid.compose")
 local config = require("specio.config")
 local help_ui = require("specio.ui.help")
 local highlights = require("specio.ui.highlights")
@@ -87,7 +89,45 @@ function M.new(session)
     columns = {}, -- WorkbookColumnDto[] from viewport
     loading_message = nil,
     error_message = nil,
+    -- Source presentation (ADR-009). `source` and `compact` address the sheet from A1 using the
+    -- result of `workbook.sheet_layout`; `semantic` keeps the used-range view.
+    sheet_layout = nil,
+    layout_gen = 0,
+    layout_inflight = false,
+    styles = {}, -- registry style id -> PresentationStyle, from viewport responses
+    presentation_override = nil,
   }, WorkbookView)
+end
+
+---Binary search the sorted, non-overlapping `<col>` ranges of a sheet layout.
+---@param specs table[] ColumnSpec[] { start_col, end_col, width?, hidden? }
+---@param abs_col integer
+---@return table|nil
+local function find_col_spec(specs, abs_col)
+  local lo, hi = 1, #specs
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local spec = specs[mid]
+    if abs_col < spec.start_col then
+      hi = mid - 1
+    elseif abs_col > spec.end_col then
+      lo = mid + 1
+    else
+      return spec
+    end
+  end
+  return nil
+end
+M._find_col_spec = find_col_spec
+
+---Terminal cells for an Excel column width in character units (design §7.1).
+---@param width number
+---@return integer
+function M.width_to_cells(width)
+  if width <= 0 then
+    return 0
+  end
+  return math.max(1, math.floor(width - 0.71 + 0.5))
 end
 
 ---@return table|nil active SheetSummary
@@ -104,6 +144,140 @@ function WorkbookView:invalidate_cache()
   self.columns = {}
 end
 
+---Active presentation: a viewer override, else `workbook.presentation`. A core without
+---source presentation support always gets `semantic`.
+---@return "source"|"compact"|"semantic"
+function WorkbookView:presentation()
+  local mode = self.presentation_override or config.get().workbook.presentation
+  if mode ~= "semantic" and not self:_core_has_presentation() then
+    return "semantic"
+  end
+  return mode
+end
+
+---@return boolean
+function WorkbookView:_core_has_presentation()
+  local client = self.session.client
+  local caps = client and client.handshake_info and client.handshake_info.capabilities
+  return type(caps) == "table" and (tonumber(caps.presentation_version) or 0) >= 1
+end
+
+---True when the sheet is addressed from A1 with its source layout (`source`, `compact`).
+---@return boolean
+function WorkbookView:_absolute()
+  return self:presentation() ~= "semantic"
+end
+
+---Absolute coordinates of relative (0, 0): A1 in source layouts, the used range's corner in
+---`semantic`. Cursor, offsets and selection are relative to this origin.
+---@return integer row, integer col
+function WorkbookView:_origin()
+  if self:_absolute() then
+    return 0, 0
+  end
+  local s = self:active_sheet_summary()
+  return (s and s.start_row) or 0, (s and s.start_col) or 0
+end
+
+---@return boolean
+function WorkbookView:_reveal_hidden()
+  if self.reveal_hidden_override ~= nil then
+    return self.reveal_hidden_override
+  end
+  return config.get().workbook.reveal_hidden
+end
+
+---Terminal cells of the sheet's default column (design §7.1).
+---@return integer
+function WorkbookView:_default_col_cells()
+  local lay = self.sheet_layout and self.sheet_layout.layout
+  if lay and lay.default_col_width then
+    return math.max(1, M.width_to_cells(lay.default_col_width))
+  end
+  if lay and lay.base_col_width then
+    return math.max(1, math.floor(lay.base_col_width + 0.5))
+  end
+  return 8
+end
+
+---Width of an absolute column in source layouts: a viewer override, else the source width
+---converted from Excel character units, else the sheet default. Hidden columns are 0 wide.
+---@param abs_col integer
+---@return integer
+function WorkbookView:_source_col_width(abs_col)
+  local override = self.col_widths[abs_col]
+  if override then
+    return override
+  end
+  local lay = self.sheet_layout and self.sheet_layout.layout
+  local spec = lay and find_col_spec(lay.columns or {}, abs_col)
+  local reveal = self:_reveal_hidden()
+  if spec and spec.hidden and not reveal then
+    return 0
+  end
+  local width = spec and spec.width
+  if width == nil or width == vim.NIL then
+    return self:_default_col_cells()
+  end
+  local cells = M.width_to_cells(width)
+  if cells == 0 then
+    return reveal and self:_default_col_cells() or 0
+  end
+  return cells
+end
+
+---@return integer digits of the row-number gutter in source layouts
+function WorkbookView:_source_gutter_digits()
+  return math.max(3, #tostring(self:row_count()))
+end
+
+---Load the active sheet's layout, then its pages. Responses for an older sheet are dropped.
+function WorkbookView:_load_layout()
+  if self.layout_inflight then
+    return
+  end
+  self.layout_inflight = true
+  local gen = self.layout_gen
+  self.session.client:request("workbook.sheet_layout", {
+    session_id = self.session.session_id,
+  }, function(err, res)
+    self.layout_inflight = false
+    if self.session.closed then
+      return
+    end
+    if gen ~= self.layout_gen then
+      self:ensure_viewport_loaded()
+      return
+    end
+    if err then
+      self.error_message = protocol.format_error(err)
+      self:render()
+      return
+    end
+    if res.source_revision ~= self.session.source_revision then
+      return
+    end
+    self.sheet_layout = res
+    self:_apply_initial_scroll()
+    self:clamp_cursor()
+    if self.session.active_view == "workbook" then
+      self:render()
+    end
+    self:ensure_viewport_loaded()
+  end)
+end
+
+---Open the sheet where its author left it: the view's top-left cell (design §15, Q1).
+function WorkbookView:_apply_initial_scroll()
+  local pane = self.sheet_layout and self.sheet_layout.layout and self.sheet_layout.layout.pane
+  if not pane then
+    return
+  end
+  local r, c = pane.origin_row or 0, pane.origin_col or 0
+  self.cursor_rel_row, self.cursor_rel_col = r, c
+  self.row_offset, self.col_offset = r, c
+end
+
 function WorkbookView:reset_for_sheet_change()
   self.cursor_rel_row = 0
   self.cursor_rel_col = 0
@@ -114,6 +288,9 @@ function WorkbookView:reset_for_sheet_change()
   self:clear_search()
   self:invalidate_cache()
   self.error_message = nil
+  self.sheet_layout = nil
+  self.styles = {}
+  self.layout_gen = self.layout_gen + 1
 end
 
 function WorkbookView:clear_search()
@@ -139,21 +316,25 @@ end
 
 ---@return integer
 function WorkbookView:row_count()
+  if self:_absolute() then
+    return (self.sheet_layout and self.sheet_layout.extent_rows) or 0
+  end
   local s = self:active_sheet_summary()
   return (s and not s.is_empty and s.row_count) or 0
 end
 
 ---@return integer
 function WorkbookView:col_count()
+  if self:_absolute() then
+    return (self.sheet_layout and self.sheet_layout.extent_cols) or 0
+  end
   local s = self:active_sheet_summary()
   return (s and not s.is_empty and s.col_count) or 0
 end
 
 ---@return integer abs_row, integer abs_col
 function WorkbookView:current_abs_coords()
-  local s = self:active_sheet_summary()
-  local sr = (s and s.start_row) or 0
-  local sc = (s and s.start_col) or 0
+  local sr, sc = self:_origin()
   return sr + self.cursor_rel_row, sc + self.cursor_rel_col
 end
 
@@ -181,6 +362,24 @@ function WorkbookView:_col_axis(win_w)
   if not win_w then
     win_w = select(2, self:_metrics())
   end
+  if self:_absolute() then
+    local compact = self:presentation() == "compact"
+    return {
+      count = self:col_count(),
+      size = function(c)
+        local source = self:_source_col_width(c)
+        if not compact or source == 0 then
+          return source
+        end
+        local col_dto = self.columns[c + 1]
+        return self:_col_width(c, col_dto and col_dto.suggested_width or 10)
+      end,
+      gap = 1,
+      -- Gutter, the boundary left of the first column and the one right of the last.
+      avail = math.max(4, win_w - (self:_source_gutter_digits() + 2) - 2),
+      min_size = 1,
+    }
+  end
   local s = self:active_sheet_summary()
   local start_col = (s and s.start_col) or 0
   return {
@@ -199,8 +398,12 @@ function WorkbookView:clamp_cursor()
   local body_h, win_w = self:_metrics()
   self.cursor_rel_row, self.row_offset =
     axis.follow_uniform(self:row_count(), self.cursor_rel_row, self.row_offset, body_h)
-  self.cursor_rel_col, self.col_offset =
-    axis.follow(self:_col_axis(win_w), self.cursor_rel_col, self.col_offset)
+  local cols = self:_col_axis(win_w)
+  if self:_absolute() then
+    -- Hidden columns are zero wide; the cursor rests on the nearest shown one.
+    self.cursor_rel_col = axis.nearest_shown(cols, self.cursor_rel_col)
+  end
+  self.cursor_rel_col, self.col_offset = axis.follow(cols, self.cursor_rel_col, self.col_offset)
 end
 
 function WorkbookView:_get_cached_row(rel_row)
@@ -231,6 +434,11 @@ function WorkbookView:_visible_col_windows()
 end
 
 function WorkbookView:ensure_viewport_loaded()
+  if self:_absolute() and not self.sheet_layout then
+    self:_load_layout()
+    self:render()
+    return
+  end
   local total = self:row_count()
   if total == 0 then
     self:render()
@@ -245,15 +453,23 @@ function WorkbookView:ensure_viewport_loaded()
   local view_rev = self.session.view_revision
 
   local windows = self:_visible_col_windows()
+  local absolute = self:_absolute()
   self.pages:ensure(first_row, last_row, windows, self:col_count(), function(req, done)
-    self.session.client:request("workbook.viewport", {
+    local params = {
       session_id = self.session.session_id,
-      row_offset = req.row_offset,
       row_limit = req.row_limit,
-      col_offset = req.col_offset,
       col_limit = req.col_limit,
       max_cell_chars = cfg.table.max_cell_chars,
-    }, function(err, res)
+    }
+    if absolute then
+      -- Source layouts address the sheet from A1, so relative offsets are absolute.
+      params.abs_row_offset = req.row_offset
+      params.abs_col_offset = req.col_offset
+    else
+      params.row_offset = req.row_offset
+      params.col_offset = req.col_offset
+    end
+    self.session.client:request("workbook.viewport", params, function(err, res)
       if self.session.closed then
         return
       end
@@ -272,11 +488,21 @@ function WorkbookView:ensure_viewport_loaded()
         done(nil)
         return
       end
-      if not done(res.viewport) then
+      local vp = res.viewport
+      if absolute then
+        vp.row_offset = vp.abs_row_offset or vp.row_offset
+        vp.col_offset = vp.abs_col_offset or vp.col_offset
+      end
+      if not done(vp) then
         return
       end
-      for j, col in ipairs(res.viewport.columns or {}) do
-        self.columns[(res.viewport.col_offset or 0) + j] = col
+      for j, col in ipairs(vp.columns or {}) do
+        self.columns[(vp.col_offset or 0) + j] = col
+      end
+      if type(vp.styles) == "table" then
+        for id, style in pairs(vp.styles) do
+          self.styles[tonumber(id)] = style
+        end
       end
       self.error_message = nil
       self.session.stale = res.stale == true
@@ -300,9 +526,7 @@ function WorkbookView:selection_bounds_rel()
 end
 
 function WorkbookView:selection_bounds_abs()
-  local s = self:active_sheet_summary()
-  local sr = (s and s.start_row) or 0
-  local sc = (s and s.start_col) or 0
+  local sr, sc = self:_origin()
   local sel = self:selection_bounds_rel()
   if not sel then
     return nil
@@ -441,183 +665,189 @@ function WorkbookView:render()
   table.insert(lines, rule)
   add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
 
-  -- Compute visible Excel columns starting from `col_offset`
-  local total_cols = self:col_count()
-  local start_col = (sheet and sheet.start_col) or 0
-  local row_gutter_digits = math.max(4, #tostring((sheet and not sheet.is_empty) and (sheet.end_row + 1) or 1))
-
-  local shown_cols = {}
-  for _, track in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
-    local abs_col = start_col + track.index
-    table.insert(shown_cols, {
-      rel_col = track.index,
-      abs_col = abs_col,
-      letters = M.col_letters(abs_col),
-      width = track.size,
-    })
-  end
-
-  -- Frozen Excel column header line (TRUE column letters: A, B, C... or C, D, E...)
-  local hdr_parts = { " " }
-  local hdr_idx = #lines
-  local bpos = 1
-  local corner = string.rep(" ", row_gutter_digits)
-  table.insert(hdr_parts, corner)
-  bpos = bpos + #corner
-  table.insert(hdr_parts, COL_GAP)
-  bpos = bpos + #COL_GAP
-
-  for idx, col in ipairs(shown_cols) do
-    if idx > 1 then
-      table.insert(hdr_parts, COL_GAP)
-      bpos = bpos + #COL_GAP
-    end
-    local fitted = text.fit_cell(col.letters, col.width, "center", g.ellipsis, false)
-    table.insert(hdr_parts, fitted)
-    local hl = (col.rel_col == self.cursor_rel_col) and "SpecioHeaderActive" or "SpecioHeader"
-    add_mark(hdr_idx, bpos, bpos + #fitted, hl, 115)
-    bpos = bpos + #fitted
-  end
-  if #shown_cols > 0 and shown_cols[#shown_cols].rel_col < total_cols - 1 then
-    local ind = " " .. g.more_right
-    table.insert(hdr_parts, ind)
-    add_mark(hdr_idx, bpos, bpos + #ind, "SpecioStatus", 110)
-  end
-  table.insert(lines, table.concat(hdr_parts))
-
-  -- Header bottom separator
-  table.insert(lines, rule)
-  add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
-
-  -- Body rows (TRUE 1-based Excel row numbers + values)
-  local total_rows = self:row_count()
-  local sel = self:selection_bounds_rel()
-  local active_byte_col = 1
-
-  if self.error_message then
-    table.insert(lines, " Error: " .. self.error_message)
-    add_mark(#lines - 1, 0, #lines[#lines], "SpecioError", 130)
-    for _ = 2, body_h do
-      table.insert(lines, "")
-    end
-  elseif total_rows == 0 then
-    table.insert(lines, " (Worksheet is empty)")
-    add_mark(#lines - 1, 0, #lines[#lines], "SpecioStatus", 110)
-    for _ = 2, body_h do
-      table.insert(lines, "")
-    end
+  local total_rows, active_byte_col, cursor_target_line = 0, 1, nil
+  if self:_absolute() then
+    total_rows, active_byte_col, cursor_target_line =
+      self:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w, rule)
   else
-    local start_row = (sheet and sheet.start_row) or 0
-    for i = 0, body_h - 1 do
-      local rel_row = self.row_offset + i
-      local lnum = #lines
-      if rel_row >= total_rows then
+    -- Compute visible Excel columns starting from `col_offset`
+    local total_cols = self:col_count()
+    local start_col = (sheet and sheet.start_col) or 0
+    local row_gutter_digits = math.max(4, #tostring((sheet and not sheet.is_empty) and (sheet.end_row + 1) or 1))
+
+    local shown_cols = {}
+    for _, track in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
+      local abs_col = start_col + track.index
+      table.insert(shown_cols, {
+        rel_col = track.index,
+        abs_col = abs_col,
+        letters = M.col_letters(abs_col),
+        width = track.size,
+      })
+    end
+
+    -- Frozen Excel column header line (TRUE column letters: A, B, C... or C, D, E...)
+    local hdr_parts = { " " }
+    local hdr_idx = #lines
+    local bpos = 1
+    local corner = string.rep(" ", row_gutter_digits)
+    table.insert(hdr_parts, corner)
+    bpos = bpos + #corner
+    table.insert(hdr_parts, COL_GAP)
+    bpos = bpos + #COL_GAP
+
+    for idx, col in ipairs(shown_cols) do
+      if idx > 1 then
+        table.insert(hdr_parts, COL_GAP)
+        bpos = bpos + #COL_GAP
+      end
+      local fitted = text.fit_cell(col.letters, col.width, "center", g.ellipsis, false)
+      table.insert(hdr_parts, fitted)
+      local hl = (col.rel_col == self.cursor_rel_col) and "SpecioHeaderActive" or "SpecioHeader"
+      add_mark(hdr_idx, bpos, bpos + #fitted, hl, 115)
+      bpos = bpos + #fitted
+    end
+    if #shown_cols > 0 and shown_cols[#shown_cols].rel_col < total_cols - 1 then
+      local ind = " " .. g.more_right
+      table.insert(hdr_parts, ind)
+      add_mark(hdr_idx, bpos, bpos + #ind, "SpecioStatus", 110)
+    end
+    table.insert(lines, table.concat(hdr_parts))
+
+    -- Header bottom separator
+    table.insert(lines, rule)
+    add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
+
+    -- Body rows (TRUE 1-based Excel row numbers + values)
+    total_rows = self:row_count()
+    local sel = self:selection_bounds_rel()
+
+    if self.error_message then
+      table.insert(lines, " Error: " .. self.error_message)
+      add_mark(#lines - 1, 0, #lines[#lines], "SpecioError", 130)
+      for _ = 2, body_h do
         table.insert(lines, "")
-      else
-        local abs_row = start_row + rel_row
-        local excel_row = abs_row + 1
-        local row_dto = self:_get_cached_row(rel_row)
-        local is_active_row = (rel_row == self.cursor_rel_row)
-
-        local rparts = { " " }
-        local rbpos = 1
-        local num_str = text.fit_cell(tostring(excel_row), row_gutter_digits, "right", g.ellipsis, false)
-        table.insert(rparts, num_str)
-        add_mark(lnum, rbpos, rbpos + #num_str, "SpecioRowNumber", 105)
-        rbpos = rbpos + #num_str
-        table.insert(rparts, COL_GAP)
-        rbpos = rbpos + #COL_GAP
-
-        if not row_dto then
-          local load_s = "Loading rows..."
-          table.insert(rparts, load_s)
-          add_mark(lnum, rbpos, rbpos + #load_s, "SpecioLoading", 110)
-          table.insert(lines, table.concat(rparts))
+      end
+    elseif total_rows == 0 then
+      table.insert(lines, " (Worksheet is empty)")
+      add_mark(#lines - 1, 0, #lines[#lines], "SpecioStatus", 110)
+      for _ = 2, body_h do
+        table.insert(lines, "")
+      end
+    else
+      local start_row = (sheet and sheet.start_row) or 0
+      for i = 0, body_h - 1 do
+        local rel_row = self.row_offset + i
+        local lnum = #lines
+        if rel_row >= total_rows then
+          table.insert(lines, "")
         else
-          for idx, col in ipairs(shown_cols) do
-            if idx > 1 then
-              table.insert(rparts, COL_GAP)
-              rbpos = rbpos + #COL_GAP
-            end
+          local abs_row = start_row + rel_row
+          local excel_row = abs_row + 1
+          local row_dto = self:_get_cached_row(rel_row)
+          local is_active_row = (rel_row == self.cursor_rel_row)
 
-            local wc = row_dto.cells and row_dto.cells[col.rel_col + 1]
-            local cell = wc and wc.cell or { kind = "blank", display = "", truncated = false }
-            local kind = cell.kind or "blank"
-            local has_formula = wc and wc.has_formula == true
-            local merge = (wc and wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
-            local disp = cell.display or ""
-            local hl_group = highlights.for_value(kind, disp)
-            local window_pending = wc == nil and not self:_is_window_loaded(rel_row, col.rel_col)
+          local rparts = { " " }
+          local rbpos = 1
+          local num_str = text.fit_cell(tostring(excel_row), row_gutter_digits, "right", g.ellipsis, false)
+          table.insert(rparts, num_str)
+          add_mark(lnum, rbpos, rbpos + #num_str, "SpecioRowNumber", 105)
+          rbpos = rbpos + #num_str
+          table.insert(rparts, COL_GAP)
+          rbpos = rbpos + #COL_GAP
 
-            if window_pending then
-              -- This column window has not arrived yet: never present unknown cells as blank.
-              disp = g.ellipsis
-              hl_group = "SpecioLoading"
-            elseif kind == "blank" and has_formula and wc.formula_preview then
-              -- Uncached formula cell: display formula clearly in SpecioFormula!
-              disp = wc.formula_preview
-              hl_group = "SpecioFormula"
-            elseif kind == "blank" and merge and not merge.is_anchor then
-              -- Covered secondary merged cell: render subtle directional continuation glyph
-              if merge.role == "horizontal" then
-                disp = g.merge_h
-              elseif merge.role == "vertical" then
-                disp = g.merge_v
-              else
-                disp = g.merge_in
+          if not row_dto then
+            local load_s = "Loading rows..."
+            table.insert(rparts, load_s)
+            add_mark(lnum, rbpos, rbpos + #load_s, "SpecioLoading", 110)
+            table.insert(lines, table.concat(rparts))
+          else
+            for idx, col in ipairs(shown_cols) do
+              if idx > 1 then
+                table.insert(rparts, COL_GAP)
+                rbpos = rbpos + #COL_GAP
               end
-              hl_group = "SpecioTypeEmpty"
-            elseif kind == "empty" then
-              disp = g.empty
-            elseif kind == "blank" then
-              disp = ""
+
+              local wc = row_dto.cells and row_dto.cells[col.rel_col + 1]
+              local cell = wc and wc.cell or { kind = "blank", display = "", truncated = false }
+              local kind = cell.kind or "blank"
+              local has_formula = wc and wc.has_formula == true
+              local merge = (wc and wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
+              local disp = cell.display or ""
+              local hl_group = highlights.for_value(kind, disp)
+              local window_pending = wc == nil and not self:_is_window_loaded(rel_row, col.rel_col)
+
+              if window_pending then
+                -- This column window has not arrived yet: never present unknown cells as blank.
+                disp = g.ellipsis
+                hl_group = "SpecioLoading"
+              elseif kind == "blank" and has_formula and wc.formula_preview then
+                -- Uncached formula cell: display formula clearly in SpecioFormula!
+                disp = wc.formula_preview
+                hl_group = "SpecioFormula"
+              elseif kind == "blank" and merge and not merge.is_anchor then
+                -- Covered secondary merged cell: render subtle directional continuation glyph
+                if merge.role == "horizontal" then
+                  disp = g.merge_h
+                elseif merge.role == "vertical" then
+                  disp = g.merge_v
+                else
+                  disp = g.merge_in
+                end
+                hl_group = "SpecioTypeEmpty"
+              elseif kind == "empty" then
+                disp = g.empty
+              elseif kind == "blank" then
+                disp = ""
+              end
+
+              local align = (kind == "integer" or kind == "float") and "right" or "left"
+              local fitted, was_trunc = text.fit_cell(disp, col.width, align, g.ellipsis, cell.truncated)
+              local cstart = rbpos
+              local cend = rbpos + #fitted
+              table.insert(rparts, fitted)
+
+              local is_active_cell = is_active_row and (col.rel_col == self.cursor_rel_col)
+              if is_active_cell then
+                active_byte_col = cstart
+              end
+
+              local mkey = string.format("%d:%d", abs_row, col.abs_col)
+              local match_idx = self.search_match_map[mkey]
+              local in_sel = sel
+                and rel_row >= sel.r1
+                and rel_row <= sel.r2
+                and col.rel_col >= sel.c1
+                and col.rel_col <= sel.c2
+
+              add_mark(lnum, cstart, cend, hl_group, 110)
+              if was_trunc and #fitted >= #g.ellipsis then
+                add_mark(lnum, cend - #g.ellipsis, cend, "SpecioTruncated", 115)
+              end
+              if match_idx then
+                local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
+                add_mark(lnum, cstart, cend, mhl, 130)
+              end
+              if in_sel then
+                add_mark(lnum, cstart, cend, "SpecioSelection", 140)
+              end
+              if is_active_cell then
+                add_mark(lnum, cstart, cend, "SpecioCellActive", 150)
+              end
+
+              rbpos = cend
             end
 
-            local align = (kind == "integer" or kind == "float") and "right" or "left"
-            local fitted, was_trunc = text.fit_cell(disp, col.width, align, g.ellipsis, cell.truncated)
-            local cstart = rbpos
-            local cend = rbpos + #fitted
-            table.insert(rparts, fitted)
-
-            local is_active_cell = is_active_row and (col.rel_col == self.cursor_rel_col)
-            if is_active_cell then
-              active_byte_col = cstart
+            local full_line = table.concat(rparts)
+            table.insert(lines, full_line)
+            if is_active_row then
+              add_mark(lnum, 0, #full_line, "SpecioRowActive", 90)
             end
-
-            local mkey = string.format("%d:%d", abs_row, col.abs_col)
-            local match_idx = self.search_match_map[mkey]
-            local in_sel = sel
-              and rel_row >= sel.r1
-              and rel_row <= sel.r2
-              and col.rel_col >= sel.c1
-              and col.rel_col <= sel.c2
-
-            add_mark(lnum, cstart, cend, hl_group, 110)
-            if was_trunc and #fitted >= #g.ellipsis then
-              add_mark(lnum, cend - #g.ellipsis, cend, "SpecioTruncated", 115)
-            end
-            if match_idx then
-              local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
-              add_mark(lnum, cstart, cend, mhl, 130)
-            end
-            if in_sel then
-              add_mark(lnum, cstart, cend, "SpecioSelection", 140)
-            end
-            if is_active_cell then
-              add_mark(lnum, cstart, cend, "SpecioCellActive", 150)
-            end
-
-            rbpos = cend
-          end
-
-          local full_line = table.concat(rparts)
-          table.insert(lines, full_line)
-          if is_active_row then
-            add_mark(lnum, 0, #full_line, "SpecioRowActive", 90)
           end
         end
       end
     end
+
   end
 
   -- Footer: separator + worksheet tab bar + status + hints
@@ -681,7 +911,9 @@ function WorkbookView:render()
         )
       )
     end
-    table.insert(sparts, "Spreadsheet mode")
+    local mode = self:presentation()
+    local labels = { source = "Source view", compact = "Compact view" }
+    table.insert(sparts, labels[mode] or "Spreadsheet mode")
     local sline = " " .. table.concat(sparts, g.sep)
     table.insert(lines, sline)
     add_mark(#lines - 1, 0, #sline, "SpecioStatus", 110)
@@ -733,11 +965,173 @@ function WorkbookView:render()
   end
 
   if ws.win and vim.api.nvim_win_is_valid(ws.win) and total_rows > 0 then
-    local target_line = math.min(#lines, header_lines + (self.cursor_rel_row - self.row_offset) + 1)
+    local target_line = cursor_target_line
+      or math.min(#lines, header_lines + (self.cursor_rel_row - self.row_offset) + 1)
     local line_len = #(lines[target_line] or "")
     local target_col = math.max(0, math.min(math.max(0, line_len - 1), active_byte_col))
     layout.set_cursor_locked(ws.win, target_line, target_col)
   end
+end
+
+---Cell view for the compositor from a cached row (source layouts).
+---@param row_dto table
+---@param r integer relative (= absolute) row
+---@param c integer absolute column
+---@return specio.grid.CellView|nil nil while the column window is loading
+function WorkbookView:_cell_view(row_dto, r, c)
+  local wc = row_dto.cells and row_dto.cells[c + 1]
+  if wc == nil then
+    if not self:_is_window_loaded(r, c) then
+      return nil
+    end
+    return { text = "", kind = "blank", blank = true }
+  end
+  local cell = wc.cell or {}
+  local kind = cell.kind or "blank"
+  local style_id = tonumber(wc.style_id) or 0
+  local merge = (wc.merge and wc.merge ~= vim.NIL) and wc.merge or nil
+  local view = {
+    kind = kind,
+    text = cell.display or "",
+    style = style_id ~= 0 and self.styles[style_id] or nil,
+    truncated = cell.truncated == true,
+    numeric = kind == "integer" or kind == "float" or kind == "date" or kind == "datetime",
+  }
+  if kind == "blank" then
+    view.text = ""
+    if wc.has_formula and wc.formula_preview and wc.formula_preview ~= vim.NIL then
+      -- No cached value: show the expression as a viewer annotation, never as a result.
+      view.text = wc.formula_preview
+      view.hl = "SpecioFormula"
+    else
+      view.blank = merge == nil
+    end
+  elseif kind == "empty" then
+    view.text = ""
+  end
+  if merge and not merge.is_anchor then
+    view.text = ""
+    view.hl = nil
+  end
+  return view
+end
+
+---Header and body of the grid in source layouts (`source`, `compact`).
+---@return integer total_rows, integer active_byte_col, integer|nil cursor_line 1-based
+function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w, rule)
+  local lay = self.sheet_layout
+  local digits = self:_source_gutter_digits()
+  local unicode = borders.unicode_ok(cfg.ui.icons)
+  local abs_r, abs_c = self:current_abs_coords()
+
+  local cols = {}
+  if lay then
+    for _, track in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
+      if track.size > 0 then
+        cols[#cols + 1] = { index = track.index, size = track.size }
+      end
+    end
+  end
+
+  local hdr, hmarks = compose.header(cols, string.rep(" ", digits + 2), M.col_letters, abs_c)
+  local last = cols[#cols]
+  if last and last.index < self:col_count() - 1 and vim.fn.strdisplaywidth(hdr) + 2 <= win_w then
+    local more = " " .. g.more_right
+    add_mark(#lines, #hdr, #hdr + #more, "SpecioStatus", 110)
+    hdr = hdr .. more
+  end
+  local hdr_idx = #lines
+  table.insert(lines, hdr)
+  for _, m in ipairs(hmarks) do
+    add_mark(hdr_idx, m.s, m.e, m.hl, m.prio)
+  end
+  table.insert(lines, rule)
+  add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
+
+  local function fill_message(msg, hl)
+    table.insert(lines, msg)
+    add_mark(#lines - 1, 0, #msg, hl, 110)
+    for _ = 2, body_h do
+      table.insert(lines, "")
+    end
+  end
+  if self.error_message then
+    fill_message(" Error: " .. self.error_message, "SpecioError")
+    return 0, 1, nil
+  end
+  if not lay then
+    fill_message(" Loading sheet layout...", "SpecioLoading")
+    return 0, 1, nil
+  end
+
+  local total_rows = self:row_count()
+  local sel = self:selection_bounds_rel()
+  local gridlines = self:presentation() == "source" and lay.layout.show_grid_lines == true
+  local active_byte_col, cursor_line = 1, nil
+
+  for i = 0, body_h - 1 do
+    local r = self.row_offset + i
+    local lnum = #lines
+    if r >= total_rows then
+      table.insert(lines, "")
+    else
+      local is_active_row = r == self.cursor_rel_row
+      local number = text.fit_cell(tostring(r + 1), digits, "right", g.ellipsis, false)
+      local gutter = " " .. number .. " "
+      local gutter_hl = is_active_row and "SpecioRowHeaderActive" or "SpecioRowNumber"
+      local row_dto = self:_get_cached_row(r)
+      if not row_dto then
+        local load_s = "Loading rows..."
+        table.insert(lines, gutter .. " " .. load_s)
+        add_mark(lnum, 0, #gutter, gutter_hl, 105)
+        add_mark(lnum, #gutter + 1, #gutter + 1 + #load_s, "SpecioLoading", 110)
+      else
+        local composed = compose.row({
+          cols = cols,
+          cell = function(c)
+            return self:_cell_view(row_dto, r, c)
+          end,
+          gutter = gutter,
+          gutter_hl = gutter_hl,
+          gridlines = gridlines,
+          unicode = unicode,
+          ellipsis = g.ellipsis,
+          loading_text = g.ellipsis,
+        })
+        local line = composed.lines[1]
+        table.insert(lines, line)
+        for _, m in ipairs(composed.marks) do
+          add_mark(lnum + m.line, m.s, m.e, m.hl, m.prio)
+        end
+        for _, col in ipairs(cols) do
+          local rect = composed.rects[col.index]
+          local match_idx = self.search_match_map[string.format("%d:%d", r, col.index)]
+          if match_idx then
+            local current = match_idx == self.current_match_idx
+            add_mark(lnum, rect.s, rect.e, current and "SpecioMatchCurrent" or "SpecioMatch", 130)
+          end
+          local c = col.index
+          if sel and r >= sel.r1 and r <= sel.r2 and c >= sel.c1 and c <= sel.c2 then
+            add_mark(lnum, rect.s, rect.e, "SpecioSelection", 140)
+          end
+          if is_active_row and col.index == self.cursor_rel_col then
+            add_mark(lnum, rect.s, rect.e, "SpecioCellActive", 150)
+            active_byte_col = rect.s
+          end
+        end
+        if is_active_row then
+          add_mark(lnum, 0, #line, "SpecioRowActive", 90)
+          if active_byte_col == 1 then
+            active_byte_col = composed.first_byte
+          end
+        end
+      end
+      if is_active_row then
+        cursor_line = lnum + 1
+      end
+    end
+  end
+  return total_rows, active_byte_col, cursor_line
 end
 
 -- === Navigation ===
@@ -758,7 +1152,11 @@ function WorkbookView:move_cols(delta)
   if cols == 0 then
     return
   end
-  self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col + delta))
+  if self:_absolute() then
+    self.cursor_rel_col = axis.step(self:_col_axis(), self.cursor_rel_col, delta)
+  else
+    self.cursor_rel_col = math.max(0, math.min(cols - 1, self.cursor_rel_col + delta))
+  end
   self:clamp_cursor()
   self:render()
   -- Columns past the loaded window(s) may have come into view.
@@ -793,20 +1191,22 @@ end
 ---@return boolean ok
 function WorkbookView:jump_to_ref(target)
   local s = self:active_sheet_summary()
-  if not s or s.is_empty then
+  local absolute = self:_absolute()
+  if not s or (s.is_empty and not absolute) or self:row_count() == 0 then
     return false
   end
+  local origin_r, origin_c = self:_origin()
 
   local abs_r, abs_c
   if type(target) == "number" then
     abs_r = math.max(0, target - 1)
-    abs_c = s.start_col + self.cursor_rel_col
+    abs_c = origin_c + self.cursor_rel_col
   else
     local trimmed = vim.trim(tostring(target))
     local as_num = tonumber((trimmed:gsub(",", "")))
     if as_num and as_num == math.floor(as_num) and as_num >= 1 then
       abs_r = as_num - 1
-      abs_c = s.start_col + self.cursor_rel_col
+      abs_c = origin_c + self.cursor_rel_col
     else
       abs_r, abs_c = M.parse_cell_ref(trimmed)
     end
@@ -817,10 +1217,12 @@ function WorkbookView:jump_to_ref(target)
     return false
   end
 
-  local clamped_r = math.max(s.start_row, math.min(s.end_row, abs_r))
-  local clamped_c = math.max(s.start_col, math.min(s.end_col, abs_c))
-  self.cursor_rel_row = clamped_r - s.start_row
-  self.cursor_rel_col = clamped_c - s.start_col
+  local last_r = origin_r + self:row_count() - 1
+  local last_c = origin_c + self:col_count() - 1
+  local clamped_r = math.max(origin_r, math.min(last_r, abs_r))
+  local clamped_c = math.max(origin_c, math.min(last_c, abs_c))
+  self.cursor_rel_row = clamped_r - origin_r
+  self.cursor_rel_col = clamped_c - origin_c
   self:clamp_cursor()
   self:render()
   self:ensure_viewport_loaded()
@@ -848,9 +1250,15 @@ end
 function WorkbookView:resize_current_column(delta)
   local _, abs_col = self:current_abs_coords()
   local col_dto = self.columns[self.cursor_rel_col + 1]
-  local cur = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
   local cfg = config.get()
-  self.col_widths[abs_col] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
+  if self:presentation() == "source" then
+    -- Viewer override over the source width; source columns may be as narrow as one cell.
+    local cur = self:_source_col_width(abs_col)
+    self.col_widths[abs_col] = math.max(1, math.min(255, cur + delta))
+  else
+    local cur = self:_col_width(abs_col, col_dto and col_dto.suggested_width or 10)
+    self.col_widths[abs_col] = math.max(cfg.table.min_column_width, math.min(120, cur + delta))
+  end
   self:clamp_cursor()
   self:render()
   -- Columns past the loaded window(s) may have come into view.
@@ -1322,9 +1730,10 @@ function WorkbookView:jump_to_match(idx)
   self.current_match_idx = wrapped
   local m = self.search_matches[wrapped]
   local s = self:active_sheet_summary()
-  if s and not s.is_empty then
-    self.cursor_rel_row = math.max(0, m.abs_row - s.start_row)
-    self.cursor_rel_col = math.max(0, m.abs_col - s.start_col)
+  if s and (not s.is_empty or self:_absolute()) then
+    local origin_r, origin_c = self:_origin()
+    self.cursor_rel_row = math.max(0, m.abs_row - origin_r)
+    self.cursor_rel_col = math.max(0, m.abs_col - origin_c)
     self:clamp_cursor()
     self:render()
     self:ensure_viewport_loaded()

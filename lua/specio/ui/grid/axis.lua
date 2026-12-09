@@ -3,8 +3,8 @@
 ---An axis is a run of `count` tracks (rows or columns) indexed from 0. Track `i` is `size(i)`
 ---terminal cells wide, consecutive tracks are `gap` cells apart, and `avail` cells are on
 ---screen. The first shown track is always shown, even when it alone is wider than `avail`; it
----is then clipped, but never below `min_size`. This module never touches Neovim, so its tests
----need no editor.
+---is then clipped, but never below `min_size`. A track of size 0 is hidden: it takes no room and
+---no gap, and is never shown. This module never touches Neovim, so its tests need no editor.
 local M = {}
 
 ---@class specio.grid.Axis
@@ -59,12 +59,15 @@ function M.follow(axis, cursor, offset)
   -- so this lands on the smallest offset >= the current one that shows the cursor.
   local o = cursor
   local used = axis.size(cursor)
+  local shown = used > 0
   while o > offset do
-    local need = axis.size(o - 1) + axis.gap
-    if used + need > axis.avail then
+    local w = axis.size(o - 1)
+    local need = (w == 0) and 0 or (w + (shown and axis.gap or 0))
+    if need > 0 and used + need > axis.avail then
       break
     end
     used = used + need
+    shown = shown or w > 0
     o = o - 1
   end
   return cursor, o
@@ -81,15 +84,63 @@ function M.visible(axis, offset)
   local min_size = axis.min_size or 1
   for i = offset, axis.count - 1 do
     local w = axis.size(i)
-    local gap = (#shown == 0) and 0 or axis.gap
-    if #shown > 0 and used + gap + w > axis.avail then
-      break
+    if w > 0 then
+      local gap = (#shown == 0) and 0 or axis.gap
+      if #shown > 0 and used + gap + w > axis.avail then
+        break
+      end
+      local drawn = math.min(w, math.max(min_size, axis.avail - used - gap))
+      shown[#shown + 1] = { index = i, size = drawn }
+      used = used + gap + drawn
     end
-    local drawn = math.min(w, math.max(min_size, axis.avail - used - gap))
-    shown[#shown + 1] = { index = i, size = drawn }
-    used = used + gap + drawn
   end
   return shown
+end
+
+---Move `cursor` by `delta` shown tracks, skipping hidden (size 0) ones. Stops at the last
+---shown track in that direction; stays put when there is none.
+---@param axis specio.grid.Axis
+---@param cursor integer
+---@param delta integer
+---@return integer
+function M.step(axis, cursor, delta)
+  local dir = delta < 0 and -1 or 1
+  local remaining = math.abs(delta)
+  local best = cursor
+  local i = cursor
+  while remaining > 0 do
+    i = i + dir
+    if i < 0 or i >= axis.count then
+      break
+    end
+    if axis.size(i) > 0 then
+      best = i
+      remaining = remaining - 1
+    end
+  end
+  return best
+end
+
+---Nearest shown track at or after `index` (then before it), or `index` when none is shown.
+---@param axis specio.grid.Axis
+---@param index integer
+---@return integer
+function M.nearest_shown(axis, index)
+  if axis.count == 0 then
+    return 0
+  end
+  index = math.max(0, math.min(axis.count - 1, index))
+  for i = index, axis.count - 1 do
+    if axis.size(i) > 0 then
+      return i
+    end
+  end
+  for i = index - 1, 0, -1 do
+    if axis.size(i) > 0 then
+      return i
+    end
+  end
+  return index
 end
 
 ---Scroll one screen forward: the first track that does not fit after `offset` becomes both the
@@ -103,12 +154,14 @@ function M.page_forward(axis, cursor, offset)
   local next_i = offset
   for i = offset, axis.count - 1 do
     local w = axis.size(i)
-    local need = (i == offset) and w or (axis.gap + w)
-    if i > offset and used + need > axis.avail then
-      next_i = i
-      break
+    if w > 0 then
+      local need = (used == 0) and w or (axis.gap + w)
+      if used > 0 and used + need > axis.avail then
+        next_i = i
+        break
+      end
+      used = used + need
     end
-    used = used + need
     next_i = i
   end
   if next_i <= cursor then
@@ -127,11 +180,13 @@ function M.page_back(axis, offset)
   local prev = math.max(0, offset - 1)
   for i = offset - 1, 0, -1 do
     local w = axis.size(i)
-    local need = (i == offset - 1) and w or (axis.gap + w)
-    if i < offset - 1 and used + need > axis.avail then
-      break
+    if w > 0 then
+      local need = (used == 0) and w or (axis.gap + w)
+      if used > 0 and used + need > axis.avail then
+        break
+      end
+      used = used + need
     end
-    used = used + need
     prev = i
   end
   return prev, prev

@@ -35,6 +35,16 @@ M.defaults = {
   workbook = {
     initial_view = "spreadsheet",
     show_formula_bar = true,
+    -- "source": the workbook's own widths, styles, borders, panes (ADR-009);
+    -- "compact": source styles with content-fit widths and one line per row;
+    -- "semantic": type-colored cells with content-fit widths (the pre-ADR-009 look).
+    presentation = "source",
+    -- Month and day names for date formats, e.g. "pt_BR"; nil follows `v:lc_time`.
+    locale = nil,
+    -- Tallest a row may grow (terminal lines) from source heights or wrapped text.
+    max_row_lines = 8,
+    -- Start with hidden rows and columns revealed.
+    reveal_hidden = false,
   },
 
   logs = {
@@ -73,6 +83,7 @@ M.defaults = {
 local VALID_LOG_LEVELS = { trace = true, debug = true, info = true, warn = true, error = true }
 local VALID_LAYOUTS = { tab = true, split = true, vsplit = true, float = true }
 local VALID_WORKBOOK_VIEWS = { spreadsheet = true, dataset = true }
+local VALID_PRESENTATIONS = { source = true, compact = true, semantic = true }
 
 local current = vim.deepcopy(M.defaults)
 
@@ -133,6 +144,19 @@ function M.validate_and_merge(opts)
   -- Workbook validation
   if not VALID_WORKBOOK_VIEWS[merged.workbook.initial_view] then
     error("specio.setup: workbook.initial_view must be 'spreadsheet' or 'dataset'", 2)
+  end
+  if not VALID_PRESENTATIONS[merged.workbook.presentation] then
+    error("specio.setup: workbook.presentation must be 'source', 'compact' or 'semantic'", 2)
+  end
+  if merged.workbook.locale ~= nil and type(merged.workbook.locale) ~= "string" then
+    error("specio.setup: workbook.locale must be a string or nil", 2)
+  end
+  local max_lines = merged.workbook.max_row_lines
+  if type(max_lines) ~= "number" or max_lines < 1 or max_lines > 100 then
+    error("specio.setup: workbook.max_row_lines must be a number between 1 and 100", 2)
+  end
+  if type(merged.workbook.reveal_hidden) ~= "boolean" then
+    error("specio.setup: workbook.reveal_hidden must be a boolean", 2)
   end
 
   -- Keymaps validation

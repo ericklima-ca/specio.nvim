@@ -1,0 +1,429 @@
+---Row composition for the spreadsheet grid (ADR-009, design §6–§7).
+---
+---Turns one logical row (visible columns, cell views, styles) into buffer text and highlight
+---marks, with one boundary column between neighbours. The compositor never decides layout: the
+---provider passes the visible columns and their widths, and gets back byte ranges per cell so it
+---can place overlays (active cell, selection, search) on what is painted.
+---
+---Line shape: `<gutter><edge0><cell1><edge1><cell2><edge2>…`, where `edge_i` is the boundary
+---right of cell `i` and `edge0` the boundary left of the first visible cell.
+local borders = require("specio.ui.grid.borders")
+local text = require("specio.utils.text")
+
+local M = {}
+
+---@class specio.grid.CellView
+---@field text string single-line display text ("" for blank)
+---@field kind string cell kind from the core
+---@field style? table PresentationStyle (source mode)
+---@field hl? string provider highlight for the text (loading, uncached formula, semantic color)
+---@field numeric? boolean a number or date: right-aligned under General alignment
+---@field blank? boolean known blank: loaded, no value, no formula, not merged
+---@field truncated? boolean the core already cut the text
+
+---@class specio.grid.Col
+---@field index integer absolute column
+---@field size integer content width in display cells (> 0)
+
+---@class specio.grid.RowSpec
+---@field cols specio.grid.Col[]
+---@field cell fun(abs_col: integer): specio.grid.CellView|nil nil while the column is loading
+---@field gutter string row label, already padded
+---@field gutter_hl string
+---@field gridlines boolean
+---@field unicode boolean
+---@field ellipsis string
+---@field loading_text string text shown for a cell whose column window is not loaded
+---@field style_hl? fun(style: table): string|nil highlight for a cell's source style
+---@field border_hl? fun(border: table): string highlight for a border edge
+---@field fill_hl? fun(bg: string): string|nil highlight for a fill continuation edge
+---@field overflow? boolean let text spill into known-blank neighbours (design §7.3)
+---@field hash_numbers? boolean show `###` for numbers that do not fit (design §15, Q2)
+---@field frozen_cols? integer leading visible columns that are frozen; overflow stays on its side
+---@field chrome_after? integer visible column after which the boundary is the frozen separator
+---@field chrome_glyph? string glyph of that separator
+
+---@class specio.grid.Mark
+---@field line integer 0-based line within the composed row
+---@field s integer byte start
+---@field e integer byte end
+---@field hl string
+---@field prio integer
+
+---@class specio.grid.ComposedRow
+---@field lines string[]
+---@field marks specio.grid.Mark[]
+---@field rects table<integer, { s: integer, e: integer }> content byte range per absolute column
+---@field spans table<integer, { s: integer, e: integer }> painted extent of each cell's own text,
+---overflow included (search highlights use it)
+---@field first_byte integer byte where the first visible cell starts
+
+local function general_align(cell)
+  if cell.numeric then
+    return "right"
+  end
+  if cell.kind == "boolean" or cell.kind == "invalid" then
+    return "center"
+  end
+  return "left"
+end
+
+---Horizontal alignment of a cell: the source style's, else Excel's General rules.
+---@param cell specio.grid.CellView
+---@return "left"|"right"|"center"
+function M.align_of(cell)
+  local h = cell.style and cell.style.halign
+  if h == "right" then
+    return "right"
+  elseif h == "center" or h == "center_continuous" then
+    return "center"
+  elseif h == "left" or h == "justify" or h == "distributed" or h == "fill" then
+    return "left"
+  end
+  return general_align(cell)
+end
+
+local function dwidth(str)
+  if not str:find("[\128-\255]") then
+    return #str
+  end
+  return vim.fn.strdisplaywidth(str)
+end
+
+---Byte offset of each display column of `str` (0-based columns; one entry past the end). The
+---second column of a wide character maps to the character's first byte.
+---@param str string
+---@return integer[] offsets indexed by display column + 1
+local function display_offsets(str)
+  local out = {}
+  if not str:find("[\128-\255]") then
+    for d = 0, #str do
+      out[d + 1] = d
+    end
+    return out
+  end
+  local starts = vim.str_utf_pos(str)
+  for k, start in ipairs(starts) do
+    local stop = (starts[k + 1] or (#str + 1)) - 1
+    local w = vim.fn.strdisplaywidth(str:sub(start, stop))
+    for _ = 1, math.max(1, w) do
+      out[#out + 1] = start - 1
+    end
+  end
+  out[#out + 1] = #str
+  return out
+end
+
+---Whether a cell's text may spill into neighbours (design §7.3): text only, never numbers,
+---booleans, errors or annotations, and not when the cell wraps, shrinks, fills or justifies.
+---@param cell specio.grid.CellView
+---@return boolean
+function M.can_overflow(cell)
+  if cell.text == "" or cell.numeric or cell.hl then
+    return false
+  end
+  if cell.kind ~= "string" and cell.kind ~= "date" and cell.kind ~= "datetime" then
+    return false
+  end
+  local st = cell.style
+  if st then
+    if st.wrap or st.shrink then
+      return false
+    end
+    local h = st.halign
+    if h == "fill" or h == "justify" or h == "distributed" then
+      return false
+    end
+  end
+  return true
+end
+
+---Text of a cell fitted to exactly `width` display cells, honoring alignment, indent, the
+---`fill` alignment and, when `hash_numbers` is set, Excel's `###` for numbers that do not fit.
+---@return string padded, boolean truncated
+local function fit(cell, width, ellipsis, hash_numbers)
+  local st = cell.style
+  if st and st.halign == "fill" and cell.text ~= "" and not cell.numeric then
+    local unit = cell.text
+    local reps = math.ceil(width / math.max(1, dwidth(unit))) + 1
+    local filled = text.truncate_display(string.rep(unit, reps), width, "")
+    return filled .. string.rep(" ", width - dwidth(filled)), false
+  end
+  if hash_numbers and cell.numeric and dwidth(cell.text) > width then
+    return string.rep("#", width), false
+  end
+  local align = M.align_of(cell)
+  local indent = (st and st.indent) or 0
+  indent = math.min(indent, math.max(0, width - 1))
+  local inner = width - indent
+  local padded, truncated = text.fit_cell(cell.text, inner, align, ellipsis, cell.truncated)
+  if indent > 0 then
+    local pad = string.rep(" ", indent)
+    padded = (align == "right") and (padded .. pad) or (pad .. padded)
+  end
+  return padded, truncated
+end
+
+---Decide which columns each overflowing text paints. `owner[i]` is the visible column whose
+---text appears in column `i`; overflow claims only known-blank neighbours on screen, on the
+---same side of the frozen boundary, in the direction the alignment sends the text.
+---@param spec specio.grid.RowSpec
+---@param views (specio.grid.CellView|false)[]
+---@return integer[] owner
+local function plan_overflow(spec, views)
+  local cols = spec.cols
+  local n = #cols
+  local owner = {}
+  for i = 1, n do
+    owner[i] = i
+  end
+  if not spec.overflow then
+    return owner
+  end
+  local frozen = spec.frozen_cols or 0
+  for i = 1, n do
+    local v = views[i]
+    if v and owner[i] == i and M.can_overflow(v) then
+      local indent = (v.style and v.style.indent) or 0
+      local need = dwidth(v.text) + indent
+      local avail = cols[i].size
+      local continuous = v.style and v.style.halign == "center_continuous"
+      if need > avail or continuous then
+        local lo, hi = i, i
+        local function free(j)
+          local w = views[j]
+          return j >= 1
+            and j <= n
+            and owner[j] == j
+            and w
+            and w.blank == true
+            and ((j <= frozen) == (i <= frozen))
+        end
+        local function grow_right()
+          if free(hi + 1) then
+            hi = hi + 1
+            avail = avail + cols[hi].size + 1
+            return true
+          end
+          return false
+        end
+        local function grow_left()
+          if free(lo - 1) then
+            lo = lo - 1
+            avail = avail + cols[lo].size + 1
+            return true
+          end
+          return false
+        end
+        local align = M.align_of(v)
+        if continuous then
+          -- Center across the run of blank cells that carry the same alignment.
+          local function continues(j)
+            local st = views[j] and views[j].style
+            return st and st.halign == "center_continuous"
+          end
+          while free(hi + 1) and continues(hi + 1) do
+            grow_right()
+          end
+        elseif align == "left" then
+          while avail < need and grow_right() do
+          end
+        elseif align == "right" then
+          while avail < need and grow_left() do
+          end
+        else
+          while avail < need do
+            local grew = grow_right()
+            if avail < need then
+              grew = grow_left() or grew
+            end
+            if not grew then
+              break
+            end
+          end
+        end
+        for j = lo, hi do
+          owner[j] = i
+        end
+      end
+    end
+  end
+  return owner
+end
+
+---Compose one logical row on one line.
+---@param spec specio.grid.RowSpec
+---@return specio.grid.ComposedRow
+function M.row(spec)
+  local parts, marks, rects, spans = {}, {}, {}, {}
+  local pos = 0
+  local function push(s)
+    parts[#parts + 1] = s
+    pos = pos + #s
+  end
+  local function mark(s, e, hl, prio)
+    if hl and e > s then
+      marks[#marks + 1] = { line = 0, s = s, e = e, hl = hl, prio = prio }
+    end
+  end
+
+  push(spec.gutter)
+  mark(0, pos, spec.gutter_hl, 105)
+
+  local cols = spec.cols
+  local n = #cols
+  local views = {}
+  for i, col in ipairs(cols) do
+    views[i] = spec.cell(col.index) or false
+  end
+  local owner = plan_overflow(spec, views)
+
+  local function edge(i)
+    local left = views[i]
+    local right = views[i + 1]
+    local e
+    if spec.chrome_after and i == spec.chrome_after and i > 0 and i < n then
+      e = { glyph = spec.chrome_glyph, kind = "chrome" }
+    else
+      e = borders.vertical({
+        left = left and left.style or nil,
+        right = right and right.style or nil,
+        gridlines = spec.gridlines,
+        unicode = spec.unicode,
+      })
+    end
+    local s = pos
+    push(e.glyph)
+    if e.kind == "border" then
+      mark(s, pos, spec.border_hl and spec.border_hl(e.border) or "SpecioGridBorder", 108)
+    elseif e.kind == "grid" then
+      mark(s, pos, "SpecioGridLine", 108)
+    elseif e.kind == "chrome" then
+      mark(s, pos, "SpecioFrozenSeparator", 120)
+    elseif e.kind == "fill" and spec.fill_hl then
+      mark(s, pos, spec.fill_hl(e.bg), 100)
+    end
+  end
+
+  local function style_marks(cell, s, e)
+    if cell.style and spec.style_hl then
+      mark(s, e, spec.style_hl(cell.style), 100)
+    end
+    if cell.hl then
+      mark(s, e, cell.hl, 110)
+    end
+  end
+
+  edge(0)
+  local first_byte = pos
+  local i = 1
+  while i <= n do
+    local o = owner[i]
+    local k = i
+    while k < n and owner[k + 1] == o do
+      k = k + 1
+    end
+    local cell = views[o]
+    if k == i then
+      local col = cols[i]
+      local s = pos
+      if not cell then
+        local fitted = text.fit_cell(spec.loading_text, col.size, "left", spec.ellipsis, false)
+        push(fitted)
+        mark(s, pos, "SpecioLoading", 110)
+      else
+        local fitted, truncated = fit(cell, col.size, spec.ellipsis, spec.hash_numbers)
+        push(fitted)
+        style_marks(cell, s, pos)
+        if truncated and #fitted >= #spec.ellipsis then
+          mark(pos - #spec.ellipsis, pos, "SpecioCellTruncated", 115)
+        end
+      end
+      rects[col.index] = { s = s, e = pos }
+      spans[col.index] = rects[col.index]
+    else
+      -- Overflowing text painted across columns i..k, inner boundaries included.
+      local starts, width = {}, 0
+      for j = i, k do
+        starts[j] = width
+        width = width + cols[j].size + ((j < k) and 1 or 0)
+      end
+      local indent = (cell.style and cell.style.indent) or 0
+      local body, truncated = cell.text, false
+      if dwidth(body) + indent > width then
+        body, truncated = text.truncate_display(body, math.max(0, width - indent), spec.ellipsis)
+      end
+      local tw = dwidth(body) + indent
+      local align = M.align_of(cell)
+      local lead
+      if align == "right" then
+        lead = width - tw
+      elseif align == "center" then
+        local center = starts[o] + cols[o].size / 2
+        if cell.style and cell.style.halign == "center_continuous" then
+          center = width / 2
+        end
+        lead = math.max(0, math.min(width - tw, math.floor(center - tw / 2 + 0.5)))
+      else
+        lead = 0
+      end
+      local seg = string.rep(" ", lead)
+        .. ((align == "right") and body or (string.rep(" ", indent) .. body))
+        .. ((align == "right") and string.rep(" ", indent) or "")
+      seg = seg .. string.rep(" ", width - dwidth(seg))
+      local s = pos
+      push(seg)
+      local offsets = display_offsets(seg)
+      for j = i, k do
+        local ds, de = starts[j], starts[j] + cols[j].size
+        rects[cols[j].index] = { s = s + offsets[ds + 1], e = s + offsets[de + 1] }
+      end
+      spans[cols[o].index] = { s = s, e = pos }
+      -- The owner's style colors the whole run; a blank neighbour's own fill shows through.
+      style_marks(cell, s, pos)
+      for j = i, k do
+        local w = views[j]
+        if j ~= o and w and w.style and spec.style_hl then
+          local r = rects[cols[j].index]
+          mark(r.s, r.e, spec.style_hl(w.style), 101)
+        end
+      end
+      if truncated and #seg >= #spec.ellipsis then
+        local tail = s + offsets[lead + tw + 1]
+        mark(tail - #spec.ellipsis, tail, "SpecioCellTruncated", 115)
+      end
+    end
+    edge(k)
+    i = k + 1
+  end
+
+  return {
+    lines = { table.concat(parts) },
+    marks = marks,
+    rects = rects,
+    spans = spans,
+    first_byte = first_byte,
+  }
+end
+
+---Compose the column-letter header aligned with `M.row` output.
+---@param cols specio.grid.Col[]
+---@param gutter string blank gutter of the same width as row gutters
+---@param letters fun(abs_col: integer): string
+---@param active_col integer|nil absolute column of the cursor
+---@return string line, specio.grid.Mark[] marks
+function M.header(cols, gutter, letters, active_col)
+  local parts, marks = { gutter, " " }, {}
+  local pos = #gutter + 1
+  for _, col in ipairs(cols) do
+    local fitted = text.fit_cell(letters(col.index), col.size, "center", "", false)
+    local hl = (col.index == active_col) and "SpecioColumnHeaderActive" or "SpecioHeader"
+    marks[#marks + 1] = { line = 0, s = pos, e = pos + #fitted, hl = hl, prio = 115 }
+    parts[#parts + 1] = fitted
+    parts[#parts + 1] = " "
+    pos = pos + #fitted + 1
+  end
+  return table.concat(parts), marks
+end
+
+return M

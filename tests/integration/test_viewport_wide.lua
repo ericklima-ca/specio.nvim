@@ -29,8 +29,11 @@ local function wait_cb(fn, timeout_ms)
   return out_res, out_err
 end
 
-local function open(path)
+local function open(path, opts)
   config.reset()
+  if opts then
+    config.setup(opts)
+  end
   vim.o.columns = 120
   vim.o.lines = 30
   local sess, err = wait_cb(function(done)
@@ -41,8 +44,8 @@ local function open(path)
 end
 
 ---Run `fn(sess)` and always close the session, so a failing assertion leaks no workspace.
-local function with_session(path, fn)
-  local sess = open(path)
+local function with_session(path, fn, opts)
+  local sess = open(path, opts)
   local ok, err = xpcall(fn, debug.traceback, sess)
   sess:close()
   config.reset()
@@ -98,10 +101,14 @@ local function write_wide_csv(rows, cols)
 end
 
 h.describe("Viewports wider than one 500-column request", function()
-  h.it("Workbook view loads and renders columns past 500 (WB2 of 600)", function()
+  for _, mode in ipairs({ "semantic", "source" }) do
+  h.it("Workbook view loads and renders columns past 500 (WB2 of 600, " .. mode .. ")", function()
     with_session(WIDE_XLSX, function(sess)
       local wb = sess.views.workbook
-      h.assert.eq(wb:col_count(), WIDE_COLS)
+      -- Source layouts know the sheet extent once `workbook.sheet_layout` has answered.
+      h.assert.truthy(vim.wait(5000, function()
+        return wb:col_count() == WIDE_COLS
+      end, 5), "sheet extent is known")
       wait_idle(wb, function()
         return wb:_get_cached_cell(1, 0) ~= nil
       end, "first column window")
@@ -139,8 +146,9 @@ h.describe("Viewports wider than one 500-column request", function()
       text = buffer_text(sess)
       h.assert.matches(text, "r2c500.*r2c501", "both sides of the window edge are rendered")
       h.assert.eq(loading_marks(sess, "specio_workbook_view"), 0, "nothing left loading")
-    end)
+    end, { workbook = { presentation = mode } })
   end)
+  end
 
   h.it("Table view loads and renders columns past 500 (column 600 of 600)", function()
     local path = write_wide_csv(3, WIDE_COLS)

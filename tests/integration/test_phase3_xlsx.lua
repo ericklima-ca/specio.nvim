@@ -26,6 +26,9 @@ h.describe("Phase 3: End-to-end XLSX Workbook vertical slice", function()
     local before_bytes = rf:read("*a")
     rf:close()
 
+    -- This flow pins the `semantic` presentation (merge glyphs, used-range coordinates);
+    -- test_workbook_source.lua covers the same operations in source layouts.
+    require("specio.config").setup({ workbook = { presentation = "semantic" } })
     local sess, err = wait_cb(function(done)
       specio.open({ path = REPORT_XLSX }, done)
     end)
@@ -142,6 +145,7 @@ h.describe("Phase 3: End-to-end XLSX Workbook vertical slice", function()
     h.assert.eq(s4.workbook_meta.sheets[4].is_empty, true)
 
     sess:close()
+    require("specio.config").reset()
 
     -- Verify original .xlsx workbook was NEVER modified!
     local af = assert(io.open(REPORT_XLSX, "rb"))

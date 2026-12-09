@@ -216,4 +216,30 @@ h.describe("specio.ui.grid.axis", function()
       end
     end
   end)
+
+  h.it("hidden (size 0) tracks take no room, are never shown and are stepped over", function()
+    local sizes = { [0] = 3, 0, 0, 4, 0, 2 }
+    local a = {
+      count = 6,
+      size = function(i)
+        return sizes[i]
+      end,
+      gap = 1,
+      avail = 9,
+    }
+    local shown = axis.visible(a, 0)
+    h.assert.eq(#shown, 2, "hidden tracks are skipped without consuming gaps")
+    h.assert.eq({ shown[1].index, shown[2].index }, { 0, 3 })
+    h.assert.eq(axis.step(a, 0, 1), 3)
+    h.assert.eq(axis.step(a, 3, 1), 5)
+    h.assert.eq(axis.step(a, 5, 1), 5, "stays on the last shown track")
+    h.assert.eq(axis.step(a, 5, -2), 0)
+    h.assert.eq(axis.nearest_shown(a, 1), 3)
+    h.assert.eq(axis.nearest_shown(a, 4), 5)
+    -- Cursor on 5 from offset 0: 3 + 1 + 4 + 1 + 2 = 11 > 9, so track 0 scrolls off. Hidden
+    -- tracks are free, so the smallest offset that shows the cursor is hidden track 1.
+    h.assert.eq({ axis.follow(a, 5, 0) }, { 5, 1 })
+    h.assert.eq(axis.visible(a, 1)[1].index, 3)
+    h.assert.eq({ axis.page_forward(a, 0, 0) }, { 5, 5 })
+  end)
 end)

@@ -38,12 +38,11 @@ local function wait_cb(fn, timeout_ms)
   return out_res
 end
 
----Open `path` at a fixed editor size with an optional config override.
+---Open `path` at a fixed editor size with an optional config override. Workbook goldens pin
+---the `semantic` presentation, which must stay byte-identical to the pre-ADR-009 view (G5).
 local function open(path, cols, lines, opts)
   config.reset()
-  if opts then
-    config.setup(opts)
-  end
+  config.setup(vim.tbl_deep_extend("force", { workbook = { presentation = "semantic" } }, opts or {}))
   snap.set_editor_size(cols, lines)
   return wait_cb(function(done)
     specio.open({ path = path }, done)
