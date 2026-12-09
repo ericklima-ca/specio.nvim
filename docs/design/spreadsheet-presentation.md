@@ -1120,7 +1120,6 @@ ADR-009's gate status.
 | Window highlight namespace behaves unexpectedly with extmarks | ADR-009 gate G2; prefixed global groups as fallback |
 | Extended underline and box-drawing support varies by terminal | Plain underline fallback; ASCII under `ui.icons = false` or `ambiwidth=double` |
 | Synthetic fixtures miss real-world quirks (implicit `ht`, `x14ac`, column ranges, shared formulas) | Real-file corpus (Q4); the generator emulates known Excel output |
-| Overlap with ADR-008 (Proposed), which also amends ADR-006 and the protocol | Disjoint code paths; ADR-009 sequences protocol edits after ADR-008's §2 if both are accepted |
 | Coupling to calamine internals (palette via `worksheet_cells_reader`) and to the `zip`/`quick-xml` versions | Pinned versions; a duplicate-version test; the probe re-runs on each calamine bump |
 
 ## 15. Maintainer Decisions

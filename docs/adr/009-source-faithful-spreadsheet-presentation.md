@@ -5,7 +5,6 @@
 - **Amends**: ADR-003 / `docs/protocol.md` (additive fields and one method),
   ADR-004 (workbook presentation metadata), ADR-006 (§4 wording; four-region composition)
 - **Design**: [`docs/design/spreadsheet-presentation.md`](../design/spreadsheet-presentation.md)
-- **Numbering**: ADR-008 (binary inspection) is reserved on branch `spike/adr-008-binary-poc`.
 
 ## Context
 
