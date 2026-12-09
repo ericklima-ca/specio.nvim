@@ -81,6 +81,19 @@ fetching columns beyond 500 (design §2.4, F1).
 | G4 | Do the width, height and color conversions produce readable, recognizable output on real Excel, LibreOffice and Google Sheets files in dark and light colorschemes? | A manual checklist with screenshots on a real-file corpus |
 | G5 | Is the `semantic` presentation byte-identical, in buffer text and extmarks, to today's Workbook view? | Render goldens captured before the refactor |
 
+### Gate status (2026-12-08)
+
+- **G1: met.** Medians of 5 interleaved runs: open + load "Data" 887 → 759 ms, RSS 640 → 564 MiB;
+  the parity test passes on every fixture sheet (A3).
+- **G2: met.** `screenattr()` does read a headless grid. In
+  `tests/integration/test_workbook_source.lua`, a styled cell in the workspace window has exactly
+  the attribute of a global group with the same definition. The group is absent from the global
+  namespace, a selection overlay changes the attribute, and closing the last workbook clears the
+  group. Dropping `nvim_win_set_hl_ns` fails the test. The fallback is not needed.
+- **G3: met.** "Wide" move at 240×60: 1.98 → 2.35 ms (1.19×), median of 5 interleaved runs (A4).
+- **G4: open.** Waiting for real-world workbooks (design §15, Q4).
+- **G5: met.** Every A1 golden passes unchanged in `semantic`.
+
 ## Consequences
 
 - Workbooks look like their source within documented terminal limits. The design doc (§4.6)

@@ -275,6 +275,75 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("renders source styles through a window highlight namespace (G2)", function()
+    local saved_tgc = vim.o.termguicolors
+    vim.o.termguicolors = true
+    local grid_style = require("specio.ui.grid.style")
+    local group
+    with_session(nil, function(sess)
+      local wb = select(sess, "Fills")
+      h.assert.truthy(wb:jump_to_ref("A5"))
+      wb:render()
+      local win = sess.workspace.win
+      local snss = grid_style.namespace()
+      h.assert.eq(vim.api.nvim_get_hl_ns({ winid = win }), snss, "the workspace window uses it")
+
+      local lines = buf_lines(sess)
+      local lnum, col
+      for i, l in ipairs(lines) do
+        local at = l:find("Header", 1, true)
+        if at and l:match("^%s+1 ") then
+          lnum, col = i, at
+        end
+      end
+      h.assert.truthy(lnum, "row 1 shows the header")
+      local ns = vim.api.nvim_get_namespaces()[NS]
+      local all = vim.api.nvim_buf_get_extmarks(sess.workspace.buf, ns, { lnum - 1, 0 }, { lnum - 1, -1 }, {
+        details = true,
+      })
+      for _, m in ipairs(all) do
+        local hl = m[4].hl_group
+        if hl and hl:match("^SpecioSrc_") and m[3] < col and m[4].end_col >= col then
+          group = hl
+        end
+      end
+      h.assert.truthy(group, "the header cell has a source style group")
+      local def = vim.api.nvim_get_hl(snss, { name = group })
+      h.assert.eq({ def.fg, def.bg, def.bold }, { 0xFFFFFF, 0x243447, true })
+      h.assert.eq(vim.tbl_isempty(vim.api.nvim_get_hl(0, { name = group })), true, "not global")
+
+      -- The screen shows exactly the attributes of an equal global group (cterm colors are
+      -- part of a screen attribute, so the reference copies the whole definition).
+      vim.api.nvim_set_hl(0, "SpecioG2Ref", def)
+      vim.cmd("botright new")
+      local ref_win = vim.api.nvim_get_current_win()
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Header" })
+      local ref_ns = vim.api.nvim_create_namespace("specio_g2_ref")
+      vim.api.nvim_buf_set_extmark(0, ref_ns, 0, 0, { end_col = 6, hl_group = "SpecioG2Ref" })
+      vim.api.nvim_set_current_win(win)
+      vim.cmd("redraw!")
+      local function attr(w, l, c)
+        local pos = vim.fn.screenpos(w, l, c)
+        h.assert.truthy(pos.row > 0, "position is on screen")
+        return vim.fn.screenattr(pos.row, pos.col)
+      end
+      local src_attr = attr(win, lnum, col + 1)
+      h.assert.eq(src_attr, attr(ref_win, 1, 2), "styled cell renders like the reference")
+
+      -- A selection over the styled cell still shows on top of it.
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      wb:toggle_selection()
+      wb:move_rows(1)
+      vim.cmd("redraw!")
+      h.assert.truthy(attr(win, lnum, col + 1) ~= src_attr, "the selection overlay is visible")
+      vim.api.nvim_win_close(ref_win, true)
+      vim.api.nvim_set_hl(0, "SpecioG2Ref", {})
+    end)
+    vim.o.termguicolors = saved_tgc
+    h.assert.eq(grid_style.count(), 0, "closing the last workbook clears the groups")
+    h.assert.eq(vim.tbl_isempty(vim.api.nvim_get_hl(grid_style.namespace(), { name = group })), true)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

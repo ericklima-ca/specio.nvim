@@ -98,6 +98,14 @@ function M.setup()
       group = group,
       callback = function()
         M.apply()
+        -- Source colors are lifted against the background, which may have changed.
+        require("specio.ui.grid.style").on_colorscheme()
+        for _, sess in ipairs(require("specio.session").list()) do
+          local wb = sess.views and sess.views.workbook
+          if wb and sess.active_view == "workbook" and not sess.closed then
+            wb:render()
+          end
+        end
       end,
     })
   end

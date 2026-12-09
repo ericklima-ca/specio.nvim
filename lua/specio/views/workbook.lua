@@ -1,6 +1,7 @@
 local axis = require("specio.ui.grid.axis")
 local borders = require("specio.ui.grid.borders")
 local compose = require("specio.ui.grid.compose")
+local grid_style = require("specio.ui.grid.style")
 local config = require("specio.config")
 local help_ui = require("specio.ui.help")
 local highlights = require("specio.ui.highlights")
@@ -145,6 +146,14 @@ end
 function WorkbookView:invalidate_cache()
   self.pages:clear()
   self.columns = {}
+end
+
+---Release resources shared across sessions (generated source-style groups).
+function WorkbookView:destroy()
+  if self.style_acquired then
+    self.style_acquired = false
+    grid_style.release()
+  end
 end
 
 ---Active presentation: a viewer override, else `workbook.presentation`. A core without
@@ -1105,8 +1114,16 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local sel = self:selection_bounds_rel()
   local mode = self:presentation()
   local gridlines = mode == "source" and lay.layout.show_grid_lines == true
+  if not self.style_acquired then
+    self.style_acquired = true
+    grid_style.acquire()
+  end
+  grid_style.attach(self.session.workspace.buf)
   local active_byte_col, cursor_line = 1, nil
 
+  local function border_hl(border)
+    return grid_style.border_group(border and border.color) or "SpecioGridBorder"
+  end
   local padding_row = { cells = {} }
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
   for i = 0, body_h - 1 do
@@ -1154,6 +1171,9 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
           unicode = unicode,
           ellipsis = g.ellipsis,
           loading_text = g.ellipsis,
+          style_hl = grid_style.group,
+          border_hl = border_hl,
+          fill_hl = grid_style.fill_group,
         })
         local line = composed.lines[1]
         table.insert(lines, line)

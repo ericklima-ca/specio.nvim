@@ -585,8 +585,15 @@ Source colors:
   treated as automatic and renders with `Normal`. Text on an explicit fill with automatic color
   picks black or white by fill luminance. calamine resolves "automatic" to RGB, so this is a
   documented heuristic.
-- **Readability.** See §15, Q3.
-- **`notermguicolors`.** RGB maps to the nearest xterm-256 color.
+- **Readability.** See §15, Q3. The lift applies to a font color on the terminal's own
+  background. A font color on a source fill is shown exactly, since the author chose that
+  pair; border colors are lifted like font colors.
+- **`notermguicolors`.** RGB maps to the nearest xterm-256 color (cube and gray ramp only; the
+  16 system colors are terminal-defined).
+- **Patterned fills** (`gray125`, `darkGrid` and so on) render as a solid fill in the pattern's
+  foreground color, the color that dominates them on screen.
+- **Lifecycle.** Groups (`SpecioSrc_<n>`, `lua/specio/ui/grid/style.lua`) are shared by every
+  workbook view, recomputed after `ColorScheme`, and cleared when the last workbook view closes.
 
 ### 7.9 Formula bar and Inspector
 
@@ -848,7 +855,10 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   numbers show `###` when they do not fit; adapting General precision to the column width
   waits for B3's formatter.
 - **B2.** Source colors and font attributes, the highlight namespace, contrast policy, cterm
-  mapping, and the cap.
+  mapping, and the cap. *Done:* gate G2 met by an automated test (ADR-009, gate status).
+  After B1 drew padding past the used range, the small sample sheet at 240×60 cost 2.8 ms per
+  move; one shared gridline mark per blank run brought it to 0.56 ms (A4: 0.34 ms). Medians of
+  5 interleaved runs against A4: "Merged" 1.21 → 1.48 ms, "Wide" 2.59 → 2.62 ms at 240×60.
 - **B3.** Number-format subset in Rust: General, `0`, `0.00`, `#,##0[.00]`, percent, scientific,
   sections, `[Color]`, built-in date and time ids 14–22 and 45–47, `@`, quoted and escaped
   literals (`"R$" #,##0.00`), and custom date and time codes built from `d`, `dd`, `m`, `mm`,

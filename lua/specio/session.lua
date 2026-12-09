@@ -291,6 +291,9 @@ function Session:close(opts)
   if self.views and self.views.events and self.views.events.destroy then
     self.views.events:destroy()
   end
+  if self.views and self.views.workbook and self.views.workbook.destroy then
+    self.views.workbook:destroy()
+  end
   inspector.close(self)
   active_sessions[self.session_id] = nil
   if self.workspace and self.workspace.buf then
