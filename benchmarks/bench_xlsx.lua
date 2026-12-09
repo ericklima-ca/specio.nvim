@@ -91,18 +91,27 @@ local function bench_navigation(wb, label)
   out("  %-44s nav %.3f ms/move   render %.3f ms", label, nav, render)
 end
 
-local function viewport_payload(sess, row_offset, col_limit)
+---One page request. `source` asks for what the source view asks for: an absolute window
+---from A1 with a locale, so number formats and styles are included.
+local function viewport_payload(sess, row_offset, col_limit, source)
   local cfg = require("specio.config").get()
+  local params = {
+    session_id = sess.session_id,
+    row_limit = 100,
+    col_limit = col_limit,
+    max_cell_chars = cfg.table.max_cell_chars,
+  }
+  if source then
+    params.abs_row_offset = row_offset
+    params.abs_col_offset = 0
+    params.locale = "en_US"
+  else
+    params.row_offset = row_offset
+    params.col_offset = 0
+  end
   local t0 = now_ms()
   local res = wait_cb(function(done)
-    sess.client:request("workbook.viewport", {
-      session_id = sess.session_id,
-      row_offset = row_offset,
-      row_limit = 100,
-      col_offset = 0,
-      col_limit = col_limit,
-      max_cell_chars = cfg.table.max_cell_chars,
-    }, done)
+    sess.client:request("workbook.viewport", params, done)
   end)
   local rtt = now_ms() - t0
   return rtt, #vim.mpack.encode(res)
@@ -167,6 +176,8 @@ local function run_size(cols, lines, small_path, large_path, large_desc)
   local rtt, bytes = viewport_payload(s_big, 0, math.min(500, summary.col_count))
   local page_fmt = "  One 100-row page (%d cols): %.2f ms, %.1f KiB msgpack"
   out(page_fmt, summary.col_count, rtt, bytes / 1024)
+  local srtt, sbytes = viewport_payload(s_big, 0, math.min(500, summary.col_count), true)
+  out("  One 100-row source page (%d cols): %.2f ms, %.1f KiB msgpack", summary.col_count, srtt, sbytes / 1024)
 
   -- 3. Merged sheet
   local sel_ms, sel_page_ms = select_sheet(wb, 1)
