@@ -83,12 +83,12 @@ function M.truncate_display(str, max_width, ellipsis)
   if max_width <= 0 then
     return "", #str > 0
   end
-  local width = vim.fn.strdisplaywidth(str)
+  local width = vim.api.nvim_strwidth(str)
   if width <= max_width then
     return str, false
   end
 
-  local ell_w = vim.fn.strdisplaywidth(ellipsis)
+  local ell_w = vim.api.nvim_strwidth(ellipsis)
   if max_width <= ell_w then
     return vim.fn.strcharpart(ellipsis, 0, max_width), true
   end
@@ -100,7 +100,7 @@ function M.truncate_display(str, max_width, ellipsis)
   while lo < hi do
     local mid = math.floor((lo + hi + 1) / 2)
     local sub = vim.fn.strcharpart(str, 0, mid)
-    if vim.fn.strdisplaywidth(sub) <= target then
+    if vim.api.nvim_strwidth(sub) <= target then
       lo = mid
     else
       hi = mid - 1
@@ -119,17 +119,17 @@ end
 function M.fit_cell(str, width, align, ellipsis, already_truncated)
   local text = str
   local truncated = already_truncated == true
-  local w = vim.fn.strdisplaywidth(text)
+  local w = vim.api.nvim_strwidth(text)
 
   if w > width then
     text, truncated = M.truncate_display(text, width, ellipsis)
-    w = vim.fn.strdisplaywidth(text)
-  elseif truncated and w + vim.fn.strdisplaywidth(ellipsis) <= width then
+    w = vim.api.nvim_strwidth(text)
+  elseif truncated and w + vim.api.nvim_strwidth(ellipsis) <= width then
     text = text .. ellipsis
-    w = vim.fn.strdisplaywidth(text)
-  elseif truncated and width >= vim.fn.strdisplaywidth(ellipsis) then
+    w = vim.api.nvim_strwidth(text)
+  elseif truncated and width >= vim.api.nvim_strwidth(ellipsis) then
     text = M.truncate_display(text .. " ", width, ellipsis)
-    w = vim.fn.strdisplaywidth(text)
+    w = vim.api.nvim_strwidth(text)
   end
 
   local pad = math.max(0, width - w)

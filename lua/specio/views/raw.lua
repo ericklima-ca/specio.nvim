@@ -110,7 +110,7 @@ function RawView:render()
 
   local title = " Specio / " .. (self.session.name or "Untitled")
   local badge = (self.session.stale and (g.stale .. "  ") or "") .. "RAW "
-  local gap = string.rep(" ", math.max(1, win_w - vim.fn.strdisplaywidth(title) - vim.fn.strdisplaywidth(badge)))
+  local gap = string.rep(" ", math.max(1, win_w - vim.api.nvim_strwidth(title) - vim.api.nvim_strwidth(badge)))
   local header_line = title .. gap .. badge
   table.insert(lines, header_line)
   mark(0, 0, #title, "SpecioTitle")

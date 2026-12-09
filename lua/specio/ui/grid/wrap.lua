@@ -10,7 +10,7 @@ local function dwidth(s)
   if not s:find("[\128-\255]") then
     return #s
   end
-  return vim.fn.strdisplaywidth(s)
+  return vim.api.nvim_strwidth(s)
 end
 
 ---Characters of `s` with their display widths.
@@ -26,7 +26,7 @@ local function chars_of(s)
   -- `\zs` splits by screen character, keeping combining marks with their base.
   for k, ch in ipairs(vim.fn.split(s, "\\zs")) do
     chars[k] = ch
-    widths[k] = vim.fn.strdisplaywidth(ch)
+    widths[k] = vim.api.nvim_strwidth(ch)
   end
   return chars, widths
 end

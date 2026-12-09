@@ -98,7 +98,8 @@ end
 h.describe("Workbook view: source layouts", function()
   h.it("converts Excel widths to terminal cells", function()
     h.assert.eq(workbook.width_to_cells(8.43), 8)
-    h.assert.eq(workbook.width_to_cells(2.7109375), 2)
+    h.assert.eq(workbook.width_to_cells(2.7109375), 3)
+    h.assert.eq(workbook.width_to_cells(13), 13)
     h.assert.eq(workbook.width_to_cells(0.5), 1)
     h.assert.eq(workbook.width_to_cells(0), 0)
     local specs = { { start_col = 1, end_col = 3 }, { start_col = 7, end_col = 7 } }
@@ -132,18 +133,18 @@ h.describe("Workbook view: source layouts", function()
   h.it("uses source widths, the sheet default width and zero-width hidden columns", function()
     with_session(nil, function(sess)
       local wb = select(sess, "Dims")
-      h.assert.eq(wb:_source_col_width(0), 2)
-      h.assert.eq(wb:_source_col_width(1), 20)
-      h.assert.eq(wb:_source_col_width(2), 49)
+      h.assert.eq(wb:_source_col_width(0), 3)
+      h.assert.eq(wb:_source_col_width(1), 21)
+      h.assert.eq(wb:_source_col_width(2), 50)
       h.assert.eq(wb:_source_col_width(4), 0, "width 0 hides the column")
-      h.assert.eq(wb:_source_col_width(5), 12, "defaultColWidth 12.71")
+      h.assert.eq(wb:_source_col_width(5), 13, "defaultColWidth 12.71")
       -- A text cell never widens a narrow source column.
       wb:jump_to_ref("A2")
       wb:render()
-      h.assert.eq(wb:_source_col_width(0), 2)
+      h.assert.eq(wb:_source_col_width(0), 3)
       -- Viewer resizing overrides the source width, starting from it.
       wb:resize_current_column(4)
-      h.assert.eq(wb:_source_col_width(0), 6)
+      h.assert.eq(wb:_source_col_width(0), 7)
     end)
   end)
 
@@ -233,13 +234,13 @@ h.describe("Workbook view: source layouts", function()
         end
       end
       h.assert.matches(row_line(1), "Quarterly financial projection for 2027 %(overflows into B:D%)")
-      h.assert.matches(row_line(2), "Blocked …│occupied", "an occupied cell blocks")
-      h.assert.matches(row_line(3), "Blocked …│", "a formula returning an empty string blocks")
-      h.assert.matches(row_line(4), "Blocked …│", "an explicit empty string blocks")
-      h.assert.matches(row_line(5), "…ght%-aligned text overflows to the left│", "right-aligned spills left")
+      h.assert.matches(row_line(2), "Blocked b…│occupied", "an occupied cell blocks")
+      h.assert.matches(row_line(3), "Blocked b…│", "a formula returning an empty string blocks")
+      h.assert.matches(row_line(4), "Blocked b…│", "an explicit empty string blocks")
+      h.assert.matches(row_line(5), "Right%-aligned text overflows to the left│", "right-aligned spills left")
       h.assert.matches(row_line(6), "Centered text overflows both ways")
-      h.assert.matches(row_line(7), "│1%.235E%+09│", "General shortens a number to fit, as Excel does")
-      h.assert.matches(row_line(8), "Stops at…│", "a merged region blocks")
+      h.assert.matches(row_line(7), "│1234567890│", "General shortens a number to fit, as Excel does")
+      h.assert.matches(row_line(8), "Stops at …│", "a merged region blocks")
       h.assert.matches(row_line(9), "Blank styled neighbour still allows overflow")
       h.assert.truthy(#lines[4] > 0 and lines[4]:match(" I "), "the grid continues past column D")
 
@@ -422,7 +423,7 @@ h.describe("Workbook view: source layouts", function()
       end
       h.assert.truthy(first, "row 1 is drawn")
       h.assert.matches(lines[first], "│A long%s+│line one")
-      h.assert.matches(lines[first + 1], "^%s+│sentence that│line two")
+      h.assert.matches(lines[first + 1], "^%s+│sentence that%s+│line two")
       h.assert.matches(lines[first + 5], "│of text%.")
       h.assert.matches(lines[first + 6], "^%s+2 │not wrapped", "row 2 follows the six lines of row 1")
       h.assert.eq(wb:_row_lines(0), 6)
@@ -545,7 +546,7 @@ h.describe("Workbook view: source layouts", function()
 
       wb = select(sess, "Dims")
       h.assert.eq(facts("A2")["Row height"], "45 pt, 3 lines")
-      h.assert.eq(facts("B1")["Column width"], "20.7109 characters, 20 cells")
+      h.assert.eq(facts("B1")["Column width"], "20.7109 characters, 21 cells")
       -- The cursor skips hidden columns, so ask for E1 directly.
       local e1 = {}
       for _, f in ipairs(wb:presentation_facts(0, 4)) do
@@ -903,6 +904,120 @@ h.describe("Workbook view: source layouts", function()
       end)
       h.assert.eq(vim.split(copied, "\n", { trimempty = true }), { "A1\tB1\tC1", "A2\tB2\tC2", "A3\tB3\tC3" })
     end)
+  end)
+
+  h.it("keeps dropped frozen columns on screen when narrowed, shows ◀ when scrolled, and lets unscrolled text cross the seam", function()
+    local budget = vim.fn.fnamemodify("tests/fixtures/xlsx/budget_report.xlsx", ":p")
+    config.reset()
+    config.setup({ workbook = { locale = "en_US" } })
+    vim.o.columns = 140
+    vim.o.lines = 45
+    local sess, err = wait_cb(function(done)
+      specio.open({ path = budget }, done)
+    end)
+    h.assert.eq(err, nil)
+    local ok, run_err = xpcall(function()
+      local wb = sess.views.workbook
+      settle(wb)
+      local function hdr_line()
+        local lines = buf_lines(sess)
+        for i, l in ipairs(lines) do
+          if l:match("^─") and lines[i + 1] then
+            return lines[i + 1]
+          end
+        end
+      end
+      local function row_line(n)
+        for _, l in ipairs(buf_lines(sess)) do
+          if l:match("^%s+" .. n .. " ") then
+            return l
+          end
+        end
+      end
+      -- Wide: A, B, C frozen; D starts scrolling; unscrolled footnote crosses the C┃D seam.
+      h.assert.matches(hdr_line(), "A%s+B%s+C%s+┃%s+D")
+      h.assert.falsy(hdr_line():find("◀", 1, true), "unscrolled has no left indicator")
+      local note_line
+      for _, l in ipairs(buf_lines(sess)) do
+        if l:find("Note: each row", 1, true) then
+          note_line = l
+          break
+        end
+      end
+      h.assert.truthy(note_line, "footnote row is on screen")
+      h.assert.matches(note_line, "every value in this workbook is generated%.", "footnote crosses unscrolled C┃D seam")
+
+      -- Opening the real side-split Inspector (curwin has wrap+linebreak) fires WinResized
+      -- without crashing on long overflowing lines and keeps C right after ┃.
+      h.assert.truthy(wb:jump_to_ref("A5"))
+      settle(wb)
+      wait_cb(function(done)
+        wb:inspect_current(done)
+      end)
+      vim.api.nvim_exec_autocmds("WinResized", {})
+      h.assert.matches(hdr_line(), "A%s+B%s+┃%s+C", "Inspector split shows dropped C right after ┃")
+      require("specio.ui.inspector").close(sess)
+      vim.api.nvim_exec_autocmds("WinResized", {})
+      h.assert.matches(hdr_line(), "A%s+B%s+C%s+┃%s+D", "closing Inspector restores A, B, C frozen")
+
+      -- Move cursor into frozen A5, then narrow (like opening the Inspector split): C leaves
+      -- the frozen band and must appear right after ┃ instead of vanishing behind D, and row 2
+      -- crosses the contiguous B┃C seam instead of clipping at ┃.
+      h.assert.truthy(wb:jump_to_ref("A5"))
+      settle(wb)
+      vim.o.columns = 105
+      wb:clamp_cursor()
+      wb:render()
+      h.assert.matches(hdr_line(), "A%s+B%s+┃%s+C%s+D", "dropped column C shows right after ┃")
+      h.assert.falsy(hdr_line():find("◀", 1, true), "still unscrolled: no ◀")
+      h.assert.matches(row_line(2), "Summary: synthetic operating forecast across regions", "row 2 crosses B┃C seam")
+
+      -- Narrow further with cursor on D5 so C+D do not both fit: D stays on screen and ◀ marks C.
+      h.assert.truthy(wb:jump_to_ref("D5"))
+      settle(wb)
+      vim.o.columns = 80
+      wb:clamp_cursor()
+      wb:render()
+      h.assert.matches(hdr_line(), "A%s+B%s+┃◀%s*D", "◀ signals C is scrolled off to the left")
+
+      -- Widening back restores A, B, C frozen with no duplicate column and no ◀.
+      vim.o.columns = 140
+      wb:clamp_cursor()
+      wb:render()
+      h.assert.matches(hdr_line(), "A%s+B%s+C%s+┃%s+D")
+      h.assert.falsy(hdr_line():find("◀", 1, true))
+
+      -- Scrolling right clips the footnote at the frozen seam and shows ◀; narrowing keeps that scroll.
+      wb:move_cols(6) -- D -> J
+      settle(wb)
+      wb:render()
+      h.assert.truthy(hdr_line():find("┃◀", 1, true), "scrolled right shows ◀")
+      note_line = nil
+      for _, l in ipairs(buf_lines(sess)) do
+        if l:find("Note: each row", 1, true) then
+          note_line = l
+          break
+        end
+      end
+      h.assert.truthy(note_line and note_line:find("┃", 1, true), "scrolled freeze stops footnote at the seam")
+      local scrolled_off = wb.col_offset
+      vim.o.columns = 105
+      wb:clamp_cursor()
+      h.assert.truthy(wb.col_offset >= scrolled_off, "narrowing preserves an explicit horizontal scroll")
+
+      -- Vertical narrowing with unscrolled body pulls row_offset back so dropped frozen rows do not vanish.
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      wb.row_offset = 4
+      wb._last_freeze_rows_end = 4
+      vim.o.lines = 14
+      wb:clamp_cursor()
+      h.assert.truthy(wb.row_offset < 4, "dropped frozen rows join the top of the scrolling body")
+    end, debug.traceback)
+    sess:close()
+    config.reset()
+    if not ok then
+      error(run_err, 0)
+    end
   end)
 
   h.it("leaves no Specio workspace behind", function()

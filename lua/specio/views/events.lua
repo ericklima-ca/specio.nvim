@@ -992,11 +992,11 @@ function EventsView:render()
   end
   local right_str = table.concat(right_str_parts, "  ") .. " "
 
-  local lw = vim.fn.strdisplaywidth(left_title)
-  local rw = vim.fn.strdisplaywidth(right_str)
+  local lw = vim.api.nvim_strwidth(left_title)
+  local rw = vim.api.nvim_strwidth(right_str)
   if lw + rw + 2 > win_w then
     left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.fn.strdisplaywidth(left_title)
+    lw = vim.api.nvim_strwidth(left_title)
   end
   local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
   local title_line = left_title .. title_gap .. right_str
@@ -1110,7 +1110,7 @@ function EventsView:render()
               and string.format(" (+%d line%s)", extra_lines, extra_lines == 1 and "" or "s")
             or ""
           local fields_badge = ev.has_fields and " {+}" or ""
-          local badges_w = vim.fn.strdisplaywidth(multiline_badge) + vim.fn.strdisplaywidth(fields_badge)
+          local badges_w = vim.api.nvim_strwidth(multiline_badge) + vim.api.nvim_strwidth(fields_badge)
 
           local msg_fit, was_trunc = text.truncate_display(
             ev.message_preview or "",
@@ -1239,7 +1239,7 @@ function EventsView:render()
         local sep = idx > 1 and "  " or ""
         local k = item[1]
         local d = " " .. item[2]
-        local item_w = #sep + vim.fn.strdisplaywidth(k) + vim.fn.strdisplaywidth(d)
+        local item_w = #sep + vim.api.nvim_strwidth(k) + vim.api.nvim_strwidth(d)
         if dpos + item_w > win_w then
           break
         end
@@ -1251,11 +1251,11 @@ function EventsView:render()
         table.insert(hparts, k)
         add_mark(hline_idx, bpos, bpos + #k, "SpecioHintKey", 110)
         bpos = bpos + #k
-        dpos = dpos + vim.fn.strdisplaywidth(k)
+        dpos = dpos + vim.api.nvim_strwidth(k)
         table.insert(hparts, d)
         add_mark(hline_idx, bpos, bpos + #d, "SpecioHintDesc", 110)
         bpos = bpos + #d
-        dpos = dpos + vim.fn.strdisplaywidth(d)
+        dpos = dpos + vim.api.nvim_strwidth(d)
       end
       table.insert(lines, table.concat(hparts))
     end

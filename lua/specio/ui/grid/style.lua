@@ -9,7 +9,8 @@
 --
 -- Color policy:
 --   * Explicit source colors are shown exactly, except that a font color on the terminal's
---     own background (no source fill) is lifted to 3:1 contrast, keeping its hue (§15, Q3).
+--     own background (no source fill) is lifted to 4.5:1 contrast (WCAG AA body text), keeping
+--     its hue (§15, Q3). Borders and underlines lift to 3:1 (WCAG AA non-text graphics).
 --     A font color on a source fill is shown as the author saw it.
 --   * An automatic font color (none in the style) uses `Normal`, or black or white on a
 --     source fill, picked by the fill's luminance.
@@ -18,7 +19,8 @@
 local M = {}
 
 M.MAX_GROUPS = 1024
-M.MIN_CONTRAST = 3
+M.MIN_CONTRAST = 4.5
+M.MIN_BORDER_CONTRAST = 3
 
 local state = {
   ns = nil,
@@ -130,14 +132,16 @@ end
 
 local lift_memo, lift_memo_size = {}, 0
 
----Adjust the lightness of `fg`, keeping hue and saturation, until it reaches `MIN_CONTRAST`
----against `bg`; lighter on dark backgrounds, darker on light ones.
+---Adjust the lightness of `fg`, keeping hue and saturation, until it reaches `min_contrast`
+---(default `MIN_CONTRAST`) against `bg`; lighter on dark backgrounds, darker on light ones.
 ---@param fg string "#RRGGBB"
 ---@param bg string "#RRGGBB"
+---@param min_contrast? number
 ---@return string
-function M.lift(fg, bg)
-  -- Pure in (fg, bg) and called for every bordered cell on every render: remember results.
-  local key = tostring(fg) .. tostring(bg)
+function M.lift(fg, bg, min_contrast)
+  -- Pure in (fg, bg, target) and called for every bordered cell on every render: remember results.
+  local target = min_contrast or M.MIN_CONTRAST
+  local key = tostring(fg) .. tostring(bg) .. tostring(target)
   local hit = lift_memo[key]
   if hit then
     return hit
@@ -145,15 +149,16 @@ function M.lift(fg, bg)
   if lift_memo_size >= 4096 then
     lift_memo, lift_memo_size = {}, 0
   end
-  hit = M._lift(fg, bg)
+  hit = M._lift(fg, bg, target)
   lift_memo[key] = hit
   lift_memo_size = lift_memo_size + 1
   return hit
 end
 
 ---`lift` without the memo.
-function M._lift(fg, bg)
-  if M.contrast(fg, bg) >= M.MIN_CONTRAST then
+function M._lift(fg, bg, min_contrast)
+  local target = min_contrast or M.MIN_CONTRAST
+  if M.contrast(fg, bg) >= target then
     return fg
   end
   local r, g, b = parse(fg)
@@ -166,7 +171,7 @@ function M._lift(fg, bg)
   for _ = 1, 50 do
     l = math.max(0, math.min(1, l + step))
     out = to_hex(from_hsl(h, s, l))
-    if M.contrast(out, bg) >= M.MIN_CONTRAST or l <= 0 or l >= 1 then
+    if M.contrast(out, bg) >= target or l <= 0 or l >= 1 then
       break
     end
   end
@@ -388,11 +393,11 @@ function M.border_group(color)
   if not parse(color) then
     return nil
   end
-  return M.group_for({ fg = M.lift(color, M.terminal_bg()) })
+  return M.group_for({ fg = M.lift(color, M.terminal_bg(), M.MIN_BORDER_CONTRAST) })
 end
 
 ---Group for a horizontal source border drawn as an underline (design §7.2): the style picks
----the underline shape, the border color (lifted like font colors) its color.
+---the underline shape, the border color (lifted for contrast) its color.
 ---@param edge table|nil BorderEdge { style, color? }
 ---@return string|nil
 function M.underline_group(edge)
@@ -405,7 +410,7 @@ function M.underline_group(edge)
   end
   local attrs = { [attr] = true }
   if parse(edge.color) then
-    attrs.sp = M.lift(edge.color, M.terminal_bg())
+    attrs.sp = M.lift(edge.color, M.terminal_bg(), M.MIN_BORDER_CONTRAST)
   end
   return M.group_for(attrs)
 end

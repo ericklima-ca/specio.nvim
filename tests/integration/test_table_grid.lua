@@ -73,6 +73,15 @@ h.describe("Table view grid options", function()
       tv:clamp_cursor()
       h.assert.eq(tv.vis_col_offset, off)
     end)
+    -- When a narrower window drops a frozen column, an unscrolled body pulls back to show it.
+    with_table({ table = { frozen_columns = 2 }, _columns = 100 }, function(sess, tv)
+      h.assert.matches(lines_of(sess)[3], "SKU%s+Product%s+┃ Category")
+      tv.cursor_vis_col = 0
+      vim.o.columns = 45
+      tv:clamp_cursor()
+      tv:render()
+      h.assert.matches(lines_of(sess)[3], "SKU%s+┃ Product", "dropped Product shows right after ┃")
+    end)
   end)
 
   h.it("draws light vertical rules when table.gridlines is vertical", function()

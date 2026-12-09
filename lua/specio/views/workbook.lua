@@ -128,13 +128,15 @@ end
 M._find_col_spec = find_col_spec
 
 ---Terminal cells for an Excel column width in character units (design §7.1).
+---Rounded to whole terminal cells without subtracting Excel's 0.71 padding, so monospace
+---columns do not clip proportional-font text or integer widths written by scripts.
 ---@param width number
 ---@return integer
 function M.width_to_cells(width)
   if width <= 0 then
     return 0
   end
-  return math.max(1, math.floor(width - 0.71 + 0.5))
+  return math.max(1, math.floor(width + 0.5))
 end
 
 ---@return table|nil active SheetSummary
@@ -458,6 +460,11 @@ function WorkbookView:_apply_initial_scroll()
   if fz then
     r = math.max(fz.r1, pane.scroll_row or 0)
     c = math.max(fz.c1, pane.scroll_col or 0)
+    self._last_freeze_rows_end = fz.r1
+    self._last_freeze_cols_end = fz.c1
+  else
+    self._last_freeze_rows_end = nil
+    self._last_freeze_cols_end = nil
   end
   self.cursor_rel_row, self.cursor_rel_col = r, c
   self.row_offset, self.col_offset = r, c
@@ -554,6 +561,8 @@ end
 function WorkbookView:reset_for_sheet_change()
   self.freeze_suspended = nil
   self.freeze_override = nil
+  self._last_freeze_rows_end = nil
+  self._last_freeze_cols_end = nil
   self.reveal_hidden_override = nil
   self.cursor_rel_row = 0
   self.cursor_rel_col = 0
@@ -701,6 +710,8 @@ function WorkbookView:clamp_cursor()
     self:_clamp_frozen(fz, body_h, win_w)
     return
   end
+  self._last_freeze_rows_end = nil
+  self._last_freeze_cols_end = nil
   if self:_absolute() then
     -- Rows differ in height and hidden rows take none; the cursor rests on a shown row.
     self.cursor_rel_row = self:_shown_row(self.cursor_rel_row)
@@ -734,6 +745,16 @@ function WorkbookView:_clamp_frozen(fz, body_h, win_w)
   local rows = self:row_count()
   local band = self:_freeze_rows(body_h)
   local lo_r = band.rows_end
+  -- When a smaller window drops rows from the frozen band, pull an unscrolled body back to
+  -- meet the new edge so the dropped rows appear right below it instead of vanishing.
+  if
+    self._last_freeze_rows_end
+    and lo_r < self._last_freeze_rows_end
+    and self.row_offset == self._last_freeze_rows_end
+  then
+    self.row_offset = lo_r
+  end
+  self._last_freeze_rows_end = lo_r
   self.cursor_rel_row = math.max(0, math.min(math.max(0, rows - 1), self.cursor_rel_row))
   self.cursor_rel_row = self:_shown_row(self.cursor_rel_row)
   self.row_offset = math.max(lo_r, self.row_offset)
@@ -756,6 +777,14 @@ function WorkbookView:_clamp_frozen(fz, body_h, win_w)
   local cols = self:_col_axis(win_w)
   self.cursor_rel_col = axis.nearest_shown(cols, self.cursor_rel_col)
   local lo_c = self:_freeze_cols(win_w).cols_end
+  if
+    self._last_freeze_cols_end
+    and lo_c < self._last_freeze_cols_end
+    and self.col_offset == self._last_freeze_cols_end
+  then
+    self.col_offset = lo_c
+  end
+  self._last_freeze_cols_end = lo_c
   self.col_offset = math.max(lo_c, self.col_offset)
   if self.cursor_rel_col >= lo_c then
     self.cursor_rel_col, self.col_offset = axis.follow(cols, self.cursor_rel_col, self.col_offset)
@@ -861,7 +890,7 @@ function WorkbookView:_source_formula_bar(lines, add_mark, win_w, g, sheet)
     pos = pos + #sg[1]
   end
   local line = table.concat(parts)
-  if vim.fn.strdisplaywidth(line) > win_w - 1 then
+  if vim.api.nvim_strwidth(line) > win_w - 1 then
     line = text.truncate_display(line, math.max(1, win_w - 1), g.ellipsis)
   end
   local lnum = #lines
@@ -1327,11 +1356,11 @@ function WorkbookView:render()
   table.insert(right_parts, "WORKBOOK")
   local right_badge = table.concat(right_parts, "  ") .. " "
 
-  local lw = vim.fn.strdisplaywidth(left_title)
-  local rw = vim.fn.strdisplaywidth(right_badge)
+  local lw = vim.api.nvim_strwidth(left_title)
+  local rw = vim.api.nvim_strwidth(right_badge)
   if lw + rw + 2 > win_w then
     left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.fn.strdisplaywidth(left_title)
+    lw = vim.api.nvim_strwidth(left_title)
   end
   local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
   local title_line = left_title .. title_gap .. right_badge
@@ -1367,7 +1396,7 @@ function WorkbookView:render()
       end
       local prefix = string.format(" Cell: %s (%s)%s  ", ref, kind, merge_tag)
       local rest, rest_hl
-      local max_rest = math.max(10, win_w - vim.fn.strdisplaywidth(prefix) - 1)
+      local max_rest = math.max(10, win_w - vim.api.nvim_strwidth(prefix) - 1)
       if cur_cell_dto.has_formula and cur_cell_dto.formula_preview then
         local fx_str = "fx: " .. cur_cell_dto.formula_preview
         local cached_str = kind ~= "blank" and ("  [cached: " .. disp .. "]") or "  [no cached value]"
@@ -1940,7 +1969,7 @@ function WorkbookView:_merge_layout(merge, size)
       return hit_line
     end
     local t = lines[k] or ""
-    local tw = t:find("[\128-\255]") and vim.fn.strdisplaywidth(t) or #t
+    local tw = t:find("[\128-\255]") and vim.api.nvim_strwidth(t) or #t
     local lead
     if align == "right" then
       lead = width - tw - indent
@@ -2023,13 +2052,26 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
     end
   end
 
+  local has_left_scroll = false
+  if lay then
+    local full_axis = self:_col_axis(win_w, true)
+    local scroll_lo = fcols and fcols.cols_end or 0
+    for c = self.col_offset - 1, scroll_lo, -1 do
+      if full_axis.size(c) > 0 then
+        has_left_scroll = true
+        break
+      end
+    end
+  end
+
   local hdr, hmarks = compose.header(cols, string.rep(" ", digits + 2), M.col_letters, abs_c, {
     chrome_after = frozen_n > 0 and frozen_n or nil,
     chrome_glyph = sep_glyph,
+    more_left = has_left_scroll and (unicode and g.more_left or "<") or nil,
   })
   local last = cols[#cols]
-  if last and last.index < self:col_count() - 1 and vim.fn.strdisplaywidth(hdr) + 2 <= win_w then
-    local more = " " .. g.more_right
+  if last and last.index < self:col_count() - 1 and vim.api.nvim_strwidth(hdr) + 2 <= win_w then
+    local more = " " .. (unicode and g.more_right or ">")
     add_mark(#lines, #hdr, #hdr + #more, "SpecioStatus", 110)
     hdr = hdr .. more
   end
@@ -2171,6 +2213,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
             return { id = info.range_ref, x = ml.x_of(c), slice = ml.slice_for(r, line), style = ml.style, hl = ml.hl }
           end,
           frozen_cols = frozen_n,
+          frozen_contiguous = frozen_n > 0 and not has_left_scroll,
           chrome_after = frozen_n > 0 and frozen_n or nil,
           chrome_glyph = sep_glyph,
           hash_numbers = mode == "source",
@@ -2529,10 +2572,14 @@ function WorkbookView:freeze_at(ref)
   local r1, c1 = math.max(r0, r), math.max(c0, c)
   if r1 == r0 and c1 == c0 then
     self.freeze_override = false
+    self._last_freeze_rows_end = nil
+    self._last_freeze_cols_end = nil
   else
     self.freeze_override = { r0 = r0, r1 = r1, c0 = c0, c1 = c1 }
     self.row_offset = math.max(self.row_offset, r1)
     self.col_offset = math.max(self.col_offset, c1)
+    self._last_freeze_rows_end = r1
+    self._last_freeze_cols_end = c1
   end
   self.freeze_suspended = nil
   self:_after_override()
@@ -2578,7 +2625,7 @@ function WorkbookView:autofit(all)
       for _, c in ipairs(targets) do
         local view = row.cells and row.cells[c + 1] and self:_cell_view(row, r, c)
         if view and view ~= PADDING_CELL and not view.merged then
-          local w = vim.fn.strdisplaywidth(view.text or "") + ((view.style and view.style.indent) or 0)
+          local w = vim.api.nvim_strwidth(view.text or "") + ((view.style and view.style.indent) or 0)
           widest[c] = math.max(widest[c] or 0, w)
         end
       end
@@ -2735,7 +2782,7 @@ function M.tab_bar(wb_meta, win_w, g)
     local label = is_cur and ("[ " .. name .. " ]") or (" " .. name .. " ")
     tabs[#tabs + 1] = {
       label = label,
-      w = vim.fn.strdisplaywidth(label),
+      w = vim.api.nvim_strwidth(label),
       hl = is_cur and "SpecioSheetActive" or (hidden and "SpecioSheetHidden" or "SpecioSheetInactive"),
     }
     if is_cur then
@@ -2752,7 +2799,7 @@ function M.tab_bar(wb_meta, win_w, g)
   local first, last = 1, #tabs
   if #tabs > 0 and 1 + span(1, #tabs) > win_w then
     -- Leading space and a marker (glyph + space) on each cut side.
-    local lw, rw = vim.fn.strdisplaywidth(g.more_left) + 1, vim.fn.strdisplaywidth(g.more_right) + 1
+    local lw, rw = vim.api.nvim_strwidth(g.more_left) + 1, vim.api.nvim_strwidth(g.more_right) + 1
     local function fits(a, b)
       return 1 + (a > 1 and lw or 0) + span(a, b) + (b < #tabs and rw or 0) <= win_w
     end

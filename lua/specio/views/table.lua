@@ -280,6 +280,16 @@ function TableView:clamp_cursor()
   local vis_cols = self:visible_columns()
   local cols = self:_col_axis(vis_cols, win_w)
   local frozen_end = self:_frozen_cols(vis_cols, self:_col_axis(vis_cols, win_w, true)).cols_end
+  -- When a narrower window drops columns from the frozen band, pull an unscrolled body back to
+  -- meet the new edge so dropped columns appear right after the separator instead of vanishing.
+  if
+    self._last_frozen_end
+    and frozen_end < self._last_frozen_end
+    and self.vis_col_offset == self._last_frozen_end
+  then
+    self.vis_col_offset = frozen_end
+  end
+  self._last_frozen_end = frozen_end
   self.vis_col_offset = math.max(frozen_end, self.vis_col_offset)
   if self.cursor_vis_col >= frozen_end then
     self.cursor_vis_col, self.vis_col_offset =
@@ -537,11 +547,11 @@ function TableView:render()
   table.insert(right_parts, "TABLE")
   local right_badge = table.concat(right_parts, "  ") .. " "
 
-  local left_w = vim.fn.strdisplaywidth(left_title)
-  local right_w = vim.fn.strdisplaywidth(right_badge)
+  local left_w = vim.api.nvim_strwidth(left_title)
+  local right_w = vim.api.nvim_strwidth(right_badge)
   if left_w + right_w + 2 > win_w then
     left_title = text.truncate_display(left_title, math.max(10, win_w - right_w - 2), g.ellipsis)
-    left_w = vim.fn.strdisplaywidth(left_title)
+    left_w = vim.api.nvim_strwidth(left_title)
   end
   local title_gap = string.rep(" ", math.max(1, win_w - left_w - right_w))
   local title_line = left_title .. title_gap .. right_badge
@@ -1030,7 +1040,7 @@ function TableView:autofit(all)
   local widest = {}
   for _, actual in ipairs(targets) do
     local schema = meta.columns[actual + 1]
-    widest[actual] = vim.fn.strdisplaywidth((schema and schema.name) or ("col_" .. (actual + 1)))
+    widest[actual] = vim.api.nvim_strwidth((schema and schema.name) or ("col_" .. (actual + 1)))
   end
   local seen = 0
   for _, page in pairs(self.pages.pages) do
@@ -1042,7 +1052,7 @@ function TableView:autofit(all)
       for _, actual in ipairs(targets) do
         local cell = row.cells and row.cells[actual + 1]
         if cell and cell.display then
-          widest[actual] = math.max(widest[actual], vim.fn.strdisplaywidth(cell.display))
+          widest[actual] = math.max(widest[actual], vim.api.nvim_strwidth(cell.display))
         end
       end
     end

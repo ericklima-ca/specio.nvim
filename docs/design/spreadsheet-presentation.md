@@ -381,7 +381,7 @@ so headers read A, C, D when B is hidden.
 
 | Source | Terminal | Rule |
 |---|---|---|
-| Column `width` (Excel characters, includes ≈5 px padding) | columns of content | `max(1, round(width − 0.71))`, where 0.71 ≈ 5 px / 7 px max-digit-width for Calibri 11. `width = 0` or `hidden` → 0. Capped at the body width |
+| Column `width` (Excel characters) | columns of content | `max(1, round(width))` (not subtracting Excel's 0.71 padding, so monospace columns do not clip proportional-font text or script-written integer widths). `width = 0` or `hidden` → 0. Capped at the body width |
 | No `<col>` entry | default | `defaultColWidth` if present, else `baseColWidth` (default 8), giving 8 columns |
 | Row `ht` (points) | lines | `clamp(round(ht / defaultRowHeight), 1, max_row_lines)`; `ht = 0` or `hidden` → 0 |
 | No `ht`, row has wrap-enabled cells | lines | computed from wrap hints (§7.4), capped by `max_row_lines` |
@@ -449,7 +449,7 @@ Text is the `formatted` value if present, else the existing display value.
   - any non-blank cell, including an explicit empty string or a formula returning `""`;
   - an unloaded or unknown cell;
   - a merged region;
-  - a frozen-pane boundary;
+  - a frozen-pane boundary once scrolled (while unscrolled and contiguous, text crosses the seam as in Excel);
   - the viewport edge.
 
   Hidden columns are crossed only when every hidden cell between the two shown columns is
@@ -589,7 +589,10 @@ region gets `SpecioCellActive`, and the formula bar names the real cell plus its
   `SpecioFrozenSeparator`, in the header too. A thick source border uses the same glyph; the
   color and the header tell them apart.
 - On a small window, frozen rows or columns past the limits above join the scrolling part
-  instead of being cut off, so every cell stays reachable and none is drawn twice. The status
+  instead of being cut off, so every cell stays reachable and none is drawn twice. When the body
+  was unscrolled at the previous band edge, its offset pulls back to the reduced edge so dropped
+  rows or columns appear immediately instead of vanishing off-screen; whenever visible columns
+  lie scrolled off to the left, the header shows `◀` (`<` in ASCII). The status
   line says `frozen pane reduced (window too small)`. The source freeze is unchanged, and a
   larger window restores the full band.
 - Moving into the band never scrolls the body; moving out of it scrolls the body back to the
@@ -666,8 +669,8 @@ Source colors:
   picks black or white by fill luminance. calamine resolves "automatic" to RGB, so this is a
   documented heuristic.
 - **Readability.** See §15, Q3. The lift applies to a font color on the terminal's own
-  background. A font color on a source fill is shown exactly, since the author chose that
-  pair; border colors are lifted like font colors.
+  background (4.5:1, WCAG AA body text). A font color on a source fill is shown exactly, since
+  the author chose that pair; border and underline colors lift to 3:1 (WCAG AA non-text UI).
 - **`notermguicolors`.** RGB maps to the nearest xterm-256 color (cube and gray ramp only; the
   16 system colors are terminal-defined).
 - **Patterned fills** (`gray125`, `darkGrid` and so on) render as a solid fill in the pattern's
@@ -1131,9 +1134,10 @@ the same day. Only Q4 is still open.
 2. **Numbers that do not fit: Excel's `###` fill** for numeric and date cells in `source` mode.
    The value stays available in the formula bar and Inspector. A clipped number such as `12345…`
    for `1234567.89` misstates magnitude. `semantic` keeps today's ellipsis.
-3. **Contrast policy: adjust.** When an explicit source color would fall below 3:1 contrast
-   against its effective background, its lightness is adjusted and its hue kept. The exact color
-   is always shown in the Inspector.
+3. **Contrast policy: adjust.** When an explicit source font color on the terminal background
+   would fall below 4.5:1 contrast (WCAG AA body text; adjusted from 3:1 after real dark-terminal
+   review where lifted `#0000FF` at `#5252FF` proved too dim), its lightness is adjusted and its
+   hue kept. Borders and underlines lift to 3:1. The exact color is always shown in the Inspector.
 4. **Real-world fixtures: open.** Non-sensitive workbooks authored in Excel, LibreOffice and
    Google Sheets (frozen panes, borders, fills, merges, wrapped text) are still needed for gate
    G4. Until they arrive, the generator emulates known Excel output.

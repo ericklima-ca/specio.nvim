@@ -282,7 +282,7 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(row.lines[1], " 12        ab       ")
   end)
 
-  h.it("crosses hidden columns only when they are known blank, and stops at a frozen edge", function()
+  h.it("crosses hidden columns only when they are known blank, and crosses a frozen edge only while unscrolled", function()
     local cols = { { index = 0, size = 4 }, { index = 2, size = 4 } }
     local cells = { [0] = cellv("abcdefgh"), [2] = blank() }
     h.assert.eq(over(cols, cells).lines[1], " 12  abc…      ", "no vouching, no crossing")
@@ -293,13 +293,57 @@ h.describe("specio.ui.grid.compose", function()
     })
     h.assert.eq(ok.lines[1], " 12  abcdefgh  ")
     local frozen = over(cols_of(2), { [0] = cellv("abcdefgh"), [1] = blank() }, { frozen_cols = 1 })
-    h.assert.eq(frozen.lines[1], " 12  abc…      ")
+    h.assert.eq(frozen.lines[1], " 12  abc…      ", "scrolled past the freeze stops overflow")
+    local unscrolled = over(cols_of(2), { [0] = cellv("abcdefgh"), [1] = blank() }, {
+      frozen_cols = 1,
+      frozen_contiguous = true,
+    })
+    h.assert.eq(unscrolled.lines[1], " 12  abcdefgh  ", "contiguous frozen edge lets overflow through")
+    local hidden_at_seam = over(cols, cells, {
+      frozen_cols = 1,
+      frozen_contiguous = true,
+      between_blank = function()
+        return false
+      end,
+    })
+    h.assert.eq(hidden_at_seam.lines[1], " 12  abc…      ", "non-blank hidden col at seam still blocks")
   end)
 
   h.it("measures wide characters in display cells when overflowing", function()
     local row = over(cols_of(3), { [0] = cellv("数据分析报告"), [1] = blank(), [2] = blank() })
     h.assert.eq(row.lines[1], " 12  数据分析报告   ")
-    h.assert.eq(vim.fn.strdisplaywidth(row.lines[1]), 5 + 4 * 3 + 2 + 1)
+    h.assert.eq(vim.api.nvim_strwidth(row.lines[1]), 5 + 4 * 3 + 2 + 1)
+  end)
+
+  h.it("measures overflow width independent of curwin wrap/linebreak (e.g. Inspector split)", function()
+    vim.cmd("botright 30vsplit")
+    local split_win = vim.api.nvim_get_current_win()
+    vim.wo[split_win].wrap = true
+    vim.wo[split_win].linebreak = true
+    local saved_amb = vim.o.ambiwidth
+    local ok, err = pcall(function()
+      local long_pt = "Resumo: projeção trimestral de orçamento operacional (unidade São Paulo); revisão técnica com fórmulas."
+      local cols = { { index = 0, size = 13 }, { index = 1, size = 15 }, { index = 2, size = 38 }, { index = 3, size = 12 } }
+      for _, amb in ipairs({ "single", "double" }) do
+        vim.o.ambiwidth = amb
+        local row = over(cols, { [0] = cellv(long_pt), [1] = blank(), [2] = blank(), [3] = blank() }, {
+          frozen_cols = 2,
+          frozen_contiguous = true,
+          chrome_after = 2,
+          chrome_glyph = "┃",
+        })
+        h.assert.eq(vim.api.nvim_strwidth(row.lines[1]), 5 + 13 + 1 + 15 + 1 + 38 + 1 + 12 + 1, amb)
+        h.assert.truthy(row.rects[3] and row.rects[3].e > row.rects[3].s, amb)
+      end
+      -- Combining marks stay attached to their base without drifting column byte rects.
+      vim.o.ambiwidth = "single"
+      local comb = over(cols_of(2), { [0] = cellv("e\204\129abcdef"), [1] = blank() })
+      h.assert.eq(vim.api.nvim_strwidth(comb.lines[1]), 5 + 4 + 1 + 4 + 1)
+      h.assert.eq(comb.rects[1].e - comb.rects[1].s, 4)
+    end)
+    vim.o.ambiwidth = saved_amb
+    vim.api.nvim_win_close(split_win, true)
+    assert(ok, err)
   end)
 
   h.it("composes tall rows: wrapped cells on top, others at the bottom", function()
@@ -337,15 +381,45 @@ h.describe("specio.ui.grid.compose", function()
     h.assert.eq(row.lines, { " 12  aa bb cc  " })
   end)
 
-  h.it("draws the frozen separator in the header without moving column marks", function()
-    local cols = { { index = 0, size = 3 }, { index = 5, size = 3 } }
-    local line, marks = compose.header(cols, "  ", function(c)
+  h.it("draws the frozen separator and left-scroll indicator in the header without moving column marks", function()
+    local letters = function(c)
       return string.char(65 + c)
-    end, nil, { chrome_after = 1, chrome_glyph = "┃" })
+    end
+    local cols = { { index = 0, size = 3 }, { index = 5, size = 3 } }
+    local line, marks = compose.header(cols, "  ", letters, nil, { chrome_after = 1, chrome_glyph = "┃" })
     h.assert.eq(line, "    A ┃ F  ")
     h.assert.eq(#marks, 3)
     h.assert.eq(marks[2].s, 9, "the second column mark still starts at F")
     h.assert.eq(marks[3].hl, "SpecioFrozenSeparator")
+
+    -- With frozen columns and left scroll: `◀` sits at the start of the first scrolling header.
+    local scrolled, smarks = compose.header(cols, "  ", letters, nil, {
+      chrome_after = 1,
+      chrome_glyph = "┃",
+      more_left = "◀",
+    })
+    h.assert.eq(scrolled, "    A ┃◀F  ")
+    h.assert.eq(vim.fn.strdisplaywidth(scrolled), vim.fn.strdisplaywidth(line), "alignment unchanged")
+    h.assert.eq(smarks[1].hl, "SpecioHeader")
+    h.assert.eq(smarks[2].hl, "SpecioHeader")
+    h.assert.eq(smarks[2].s, 9, "column 2 mark still spans the whole header")
+    h.assert.eq(smarks[3].hl, "SpecioFrozenSeparator")
+    h.assert.eq(smarks[4].hl, "SpecioStatus")
+    h.assert.eq(smarks[4].s, 9)
+
+    -- Without frozen columns: `◀` sits in the leading edge before column 1.
+    local plain, pmarks = compose.header({ { index = 3, size = 3 } }, "  ", letters, nil, { more_left = "<" })
+    h.assert.eq(plain, "  < D  ")
+    h.assert.eq(pmarks[1].s, 3, "column 1 mark starts after `<`")
+    h.assert.eq(pmarks[2].hl, "SpecioStatus")
+
+    -- Too narrow to fit both indicator and column letter: keep the letter intact.
+    local tight = compose.header({ { index = 0, size = 3 }, { index = 5, size = 1 } }, "  ", letters, nil, {
+      chrome_after = 1,
+      chrome_glyph = "┃",
+      more_left = "◀",
+    })
+    h.assert.eq(tight, "    A ┃F ")
   end)
 
   h.it("slices display text by cells, keeping wide characters whole", function()

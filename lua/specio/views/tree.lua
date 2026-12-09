@@ -846,11 +846,11 @@ function TreeView:render()
   table.insert(right_parts, "TREE")
   local right_badge = table.concat(right_parts, "  ") .. " "
 
-  local lw = vim.fn.strdisplaywidth(left_title)
-  local rw = vim.fn.strdisplaywidth(right_badge)
+  local lw = vim.api.nvim_strwidth(left_title)
+  local rw = vim.api.nvim_strwidth(right_badge)
   if lw + rw + 2 > win_w then
     left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.fn.strdisplaywidth(left_title)
+    lw = vim.api.nvim_strwidth(left_title)
   end
   local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
   local title_line = left_title .. title_gap .. right_badge
@@ -909,11 +909,11 @@ function TreeView:render()
 
         local label_str = node.label or ""
         local left_raw = indent .. toggle_str .. label_str
-        local left_disp_w = vim.fn.strdisplaywidth(left_raw)
+        local left_disp_w = vim.api.nvim_strwidth(left_raw)
         local left_text = left_raw
         if left_disp_w > key_col_w - 2 then
           left_text = text.truncate_display(left_raw, math.max(8, key_col_w - 2), g.ellipsis)
-          left_disp_w = vim.fn.strdisplaywidth(left_text)
+          left_disp_w = vim.api.nvim_strwidth(left_text)
         end
         local pad = string.rep(" ", math.max(2, key_col_w - left_disp_w))
 
@@ -933,7 +933,7 @@ function TreeView:render()
 
         local preview_fit, was_trunc = text.truncate_display(
           preview,
-          math.max(8, val_max - vim.fn.strdisplaywidth(suffix)),
+          math.max(8, val_max - vim.api.nvim_strwidth(suffix)),
           g.ellipsis
         )
         if node.truncated and not was_trunc then

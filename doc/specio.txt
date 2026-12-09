@@ -314,10 +314,9 @@ shows `semantic`.
 
 WHAT IS SHOWN                                          *specio-workbook-shown*
 
-Widths     An Excel column width w becomes max(1, round(w - 0.71)) screen
-           columns (the 0.71 is Excel's cell padding); a column without a
-           width takes the sheet default (8). Text never widens a column:
-           use `>`, `=` or |:Specio-autofit| for that.
+Widths     An Excel column width w becomes max(1, round(w)) screen columns; a
+           column without a width takes the sheet default (8). Text never
+           widens a column: use `>`, `=` or |:Specio-autofit| for that.
 Heights    A row height in points becomes round(height / default height)
            lines, 1 to `workbook.max_row_lines`. A row without a height but
            with wrapped text grows to fit it. In source view only the
@@ -328,15 +327,17 @@ Heights    A row height in points becomes round(height / default height)
 Text       Aligned as the file says (Excel's general alignment puts text
            left and numbers right). Text that does not fit runs into
            neighbours that are known to be empty, never into a formula cell,
-           an empty string, a merged region, a frozen edge or past the
-           window, and never into a cell whose data has not loaded yet.
+           an empty string, a merged region, a scrolled frozen edge or past the
+           window, and never into a cell whose data has not loaded yet. While
+           unscrolled, text crosses a contiguous frozen edge as in Excel.
            Otherwise it is cut with `…`. Numbers and dates never run over;
            one that does not fit shows `###`, as in Excel.
 Wrapping   Only cells the file wraps, by word and display width.
 Colors     Font colors and fills as written. A font color on the terminal's
-           own background is lightened or darkened to 3:1 contrast, keeping
-           its hue; the Inspector shows the exact color. Without
-           'termguicolors' colors use the nearest of 256.
+           own background is lightened or darkened to 4.5:1 contrast, keeping
+           its hue (borders and underlines lift to 3:1); the Inspector shows
+           the exact color. Without 'termguicolors' colors use the nearest of
+           256.
 Borders    Vertical borders take the column between cells; horizontal ones
            are drawn as underlines (dashed, dotted or double where the
            terminal can). Gridlines follow the sheet's setting.
@@ -347,9 +348,12 @@ Formats    A subset of Excel number formats: decimals, thousands, percent,
            is English. Unsupported codes show the stored value.
 Panes      Frozen rows and columns stay on screen, separated by `┃` and an
            underline. On a small window the frozen part is limited to what
-           leaves room to scroll (status: "frozen pane reduced"). Jumping to
-           a cell before the frozen origin suspends the freeze ("freeze
-           suspended"). Split, non-frozen panes are shown as one pane.
+           leaves room to scroll (status: "frozen pane reduced"); dropped rows
+           and columns join the scrolling pane immediately when unscrolled, and
+           the header shows `◀` (`<` in ASCII) when columns are scrolled off to
+           the left. Jumping to a cell before the frozen origin suspends the
+           freeze ("freeze suspended"). Split, non-frozen panes are shown as
+           one pane.
 Merges     A merged region is drawn as one cell, its text placed by its
            alignment across the region. Its value belongs to its top-left
            cell, as copy and search show.

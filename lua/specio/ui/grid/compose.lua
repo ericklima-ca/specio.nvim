@@ -40,7 +40,8 @@ local M = {}
 ---@field fill_hl? fun(bg: string): string|nil highlight for a fill continuation edge
 ---@field overflow? boolean let text spill into known-blank neighbours (design §7.3)
 ---@field hash_numbers? boolean show `###` for numbers that do not fit (design §15, Q2)
----@field frozen_cols? integer leading visible columns that are frozen; overflow stays on its side
+---@field frozen_cols? integer leading visible columns that are frozen; overflow crosses when contiguous
+---@field frozen_contiguous? boolean true when no visible column is scrolled off after `frozen_cols`
 ---@field chrome_after? integer visible column after which the boundary is the frozen separator
 ---@field chrome_glyph? string glyph of that separator
 ---@field between_blank? fun(lo: integer, hi: integer): boolean true when every column strictly
@@ -90,11 +91,12 @@ local function dwidth(str)
   if not str:find("[\128-\255]") then
     return #str
   end
-  return vim.fn.strdisplaywidth(str)
+  return vim.api.nvim_strwidth(str)
 end
 
 ---Byte offset of each display column of `str` (0-based columns; one entry past the end). The
----second column of a wide character maps to the character's first byte.
+---second column of a wide character maps to the character's first byte, and combining marks stay
+---attached to their base character.
 ---@param str string
 ---@return integer[] offsets indexed by display column + 1
 local function display_offsets(str)
@@ -105,13 +107,13 @@ local function display_offsets(str)
     end
     return out
   end
-  local starts = vim.str_utf_pos(str)
-  for k, start in ipairs(starts) do
-    local stop = (starts[k + 1] or (#str + 1)) - 1
-    local w = vim.fn.strdisplaywidth(str:sub(start, stop))
+  local byte = 0
+  for _, ch in ipairs(vim.fn.split(str, "\\zs")) do
+    local w = vim.api.nvim_strwidth(ch)
     for _ = 1, math.max(1, w) do
-      out[#out + 1] = start - 1
+      out[#out + 1] = byte
     end
+    byte = byte + #ch
   end
   out[#out + 1] = #str
   return out
@@ -195,7 +197,7 @@ function M.slice_display(str, x, w)
     if col >= x + w then
       break
     end
-    local cw = vim.fn.strdisplaywidth(ch)
+    local cw = vim.api.nvim_strwidth(ch)
     if col >= x and col + cw <= x + w then
       out[#out + 1] = ch
     elseif col + cw > x then
@@ -291,8 +293,9 @@ local function fit(cell, width, ellipsis, hash_numbers)
 end
 
 ---Decide which columns each overflowing text paints. `owner[i]` is the visible column whose
----text appears in column `i`; overflow claims only known-blank neighbours on screen, on the
----same side of the frozen boundary, in the direction the alignment sends the text.
+---text appears in column `i`; overflow claims only known-blank neighbours on screen, crossing
+---the frozen boundary only while the scrolling side is contiguous (unscrolled), in the direction
+---the alignment sends the text.
 ---@param spec specio.grid.RowSpec
 ---@param views (specio.grid.CellView|false)[]
 ---@return integer[] owner
@@ -307,6 +310,7 @@ local function plan_overflow(spec, views)
     return owner
   end
   local frozen = spec.frozen_cols or 0
+  local frozen_contiguous = spec.frozen_contiguous == true
   for i = 1, n do
     local v = views[i]
     if v and owner[i] == i and M.can_overflow(v, spec.wrap) then
@@ -322,7 +326,7 @@ local function plan_overflow(spec, views)
           if not (j >= 1 and j <= n and owner[j] == j and w and w.blank == true) then
             return false
           end
-          if (j <= frozen) ~= (i <= frozen) then
+          if not frozen_contiguous and (j <= frozen) ~= (i <= frozen) then
             return false
           end
           -- `j` grows the run by one shown column; the one it touches is on the owner's side.
@@ -538,7 +542,7 @@ local function compose_line(spec, views, owner, line, gutter, marks)
       local offsets = display_offsets(seg)
       for j = i, k do
         local ds, de = starts[j], starts[j] + cols[j].size
-        local rect = { s = s + offsets[ds + 1], e = s + offsets[de + 1] }
+        local rect = { s = s + (offsets[ds + 1] or #seg), e = s + (offsets[de + 1] or #seg) }
         rects[cols[j].index] = rect
         spans[cols[j].index] = rect
       end
@@ -609,13 +613,14 @@ local function compose_line(spec, views, owner, line, gutter, marks)
       local seg = string.rep(" ", lead)
         .. ((align == "right") and body or (string.rep(" ", indent) .. body))
         .. ((align == "right") and string.rep(" ", indent) or "")
-      seg = seg .. string.rep(" ", width - dwidth(seg))
+      seg = seg .. string.rep(" ", math.max(0, width - dwidth(seg)))
       local s = pos
       push(seg)
       local offsets = display_offsets(seg)
       for j = i, k do
         local ds, de = starts[j], starts[j] + cols[j].size
-        rects[cols[j].index] = { s = s + offsets[ds + 1], e = s + offsets[de + 1] }
+        local rs, re = offsets[ds + 1] or #seg, offsets[de + 1] or #seg
+        rects[cols[j].index] = { s = s + rs, e = s + re }
       end
       spans[cols[o].index] = { s = s, e = pos }
       -- The owner's style colors the whole run; a blank neighbour's own fill shows through.
@@ -629,10 +634,10 @@ local function compose_line(spec, views, owner, line, gutter, marks)
       end
       if truncated and #seg >= #spec.ellipsis then
         if align == "right" then
-          local head = s + offsets[lead + 1]
+          local head = s + (offsets[lead + 1] or 0)
           mark(head, head + #spec.ellipsis, "SpecioCellTruncated", 115)
         else
-          local tail = s + offsets[lead + tw + 1]
+          local tail = s + (offsets[lead + tw + 1] or #seg)
           mark(tail - #spec.ellipsis, tail, "SpecioCellTruncated", 115)
         end
       end
@@ -782,28 +787,50 @@ end
 ---@param gutter string blank gutter of the same width as row gutters
 ---@param letters fun(abs_col: integer): string
 ---@param active_col integer|nil absolute column of the cursor
----@param opts? { chrome_after?: integer, chrome_glyph?: string } frozen-pane separator
----@return string line, specio.grid.Mark[] marks one per column, in order, then the separator's
+---@param opts? { chrome_after?: integer, chrome_glyph?: string, more_left?: string }
+---@return string line, specio.grid.Mark[] marks one per column, in order, then chrome marks
 function M.header(cols, gutter, letters, active_col, opts)
-  local parts, marks = { gutter, " " }, {}
-  local pos = #gutter + 1
   local chrome_after = opts and opts.chrome_after
-  local sep_mark
+  local more_left = opts and opts.more_left
+  local parts, marks, extra = { gutter }, {}, {}
+  local pos = #gutter
+  -- When scrolled right without a frozen band, `◀` sits in the boundary left of the first column.
+  if more_left and not chrome_after and #cols > 0 then
+    parts[#parts + 1] = more_left
+    extra[#extra + 1] = { line = 0, s = pos, e = pos + #more_left, hl = "SpecioStatus", prio = 118 }
+    pos = pos + #more_left
+  else
+    parts[#parts + 1] = " "
+    pos = pos + 1
+  end
   for i, col in ipairs(cols) do
-    local fitted = text.fit_cell(letters(col.index), col.size, "center", "", false)
+    local label = letters(col.index)
+    local fitted = text.fit_cell(label, col.size, "center", "", false)
+    local col_s = pos
+    -- With frozen columns, `◀` takes the leading cell of the first scrolling header so column
+    -- alignment never shifts; skip if the column is too narrow to hold both indicator and letter.
+    if more_left and chrome_after and i == chrome_after + 1 then
+      local lw = dwidth(more_left)
+      if col.size >= lw + dwidth(label) then
+        fitted = more_left .. text.fit_cell(label, col.size - lw, "center", "", false)
+        extra[#extra + 1] = { line = 0, s = col_s, e = col_s + #more_left, hl = "SpecioStatus", prio = 118 }
+      end
+    end
     local hl = (col.index == active_col) and "SpecioColumnHeaderActive" or "SpecioHeader"
-    marks[#marks + 1] = { line = 0, s = pos, e = pos + #fitted, hl = hl, prio = 115 }
+    marks[#marks + 1] = { line = 0, s = col_s, e = col_s + #fitted, hl = hl, prio = 115 }
     parts[#parts + 1] = fitted
-    pos = pos + #fitted
+    pos = col_s + #fitted
     local gap = " "
     if chrome_after and i == chrome_after and i < #cols then
       gap = opts.chrome_glyph
-      sep_mark = { line = 0, s = pos, e = pos + #gap, hl = "SpecioFrozenSeparator", prio = 120 }
+      extra[#extra + 1] = { line = 0, s = pos, e = pos + #gap, hl = "SpecioFrozenSeparator", prio = 120 }
     end
     parts[#parts + 1] = gap
     pos = pos + #gap
   end
-  marks[#marks + 1] = sep_mark
+  for _, m in ipairs(extra) do
+    marks[#marks + 1] = m
+  end
   return table.concat(parts), marks
 end
 
