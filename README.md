@@ -30,7 +30,7 @@ An extensible, local-first, high-performance data exploration, inspection, and v
 
 - **Standards-aware CSV/TSV engine**: UTF-8 BOM stripping, delimiter auto-detection (`,`, `\t`, `;`, `|`, plus manual override), header detection with override, multiline quoted fields, escaped quotes, CRLF/LF line endings, duplicate header disambiguation, and ragged-row preservation without silent data loss.
 - **Semantic value preservation**: distinguishes empty strings (`""`), explicit unquoted `null`, missing fields in short rows (`∅`), numeric `0`, boolean `false`, leading-zero string identifiers (e.g., `00101`), and invalid UTF-8 cells (`invalid` with diagnostic details).
-- **Virtualized Table view**: constant-size Neovim buffer backed by a bounded LRU page cache, overscan prefetching, frozen column headers, optional frozen row numbers, type-aware alignment and highlighting, horizontal/vertical navigation, column resizing/reordering/visibility controls, and rectangular range selection.
+- **Virtualized Table view**: constant-size Neovim buffer backed by a 2-D column-windowed LRU page cache (scales beyond 500 columns), overscan prefetching, frozen column headers, optional frozen leading columns (`table.frozen_columns`), optional vertical gridlines (`table.gridlines`), optional text wrapping (`table.wrap`), optional row numbers, type-aware alignment and highlighting, horizontal/vertical navigation, column resizing/autofit (`=`/`g=`)/reordering/visibility controls, and rectangular range selection.
 - **Cell Inspector**: adaptive side split (on wide terminals) or floating panel displaying column/row metadata, semantic and inferred types, byte size, exact source file & 1-based line number, safely sanitized multiline values, quick copy (`y`), and source jump (`gd`).
 - **Typed filtering, sorting, search, and export**:
   - 13 structured filter operators (`eq`, `neq`, `contains`, `not_contains`, `starts_with`, `ends_with`, `gt`, `gte`, `lt`, `lte`, `is_null`, `is_not_null`, `regex`) with `AND`/`OR` combinators and no arbitrary code evaluation.
@@ -43,8 +43,10 @@ An extensible, local-first, high-performance data exploration, inspection, and v
   - Lazy child loading with paginated `"Load more..."` for large containers, bounded recursive expansion (`E`), sibling navigation (`]n`/`[n`, `J`/`K`), structural key/value/regex search that auto-expands ancestors, adaptive Node Inspector, JSON Pointer (`gp`) / JSONPath (`gP`) / subtree (`Y`) copying, and `gd` source jump.
   - Seamless Table projection (`T` / `:Specio table`) for homogeneous JSON arrays of objects and byte-offset-indexed JSONL files (isolating malformed records in `_error` without hiding valid rows, and inspecting any focused JSONL record as an expandable Tree with `]r`/`[r` stepping).
 - **XLSX Workbook view & Dataset Mode**:
-  - Powered by `calamine` with upfront ZIP Central Directory security validation (rejects encrypted/legacy OLE2 `.xls` files, corrupt archives, excessive entry counts, and zip-bomb decompression ratios).
-  - Lazy on-demand worksheet loading preserving original sheet order, exact Excel coordinates (`A1`, `C3:F9` offset ranges never shifted to `A1`), merged cell regions (directional continuation glyphs, anchor resolution in Formula Bar & Cell Inspector), sparse blank cells, Excel error cells (`#DIV/0!`), live formula bar, stored cached value inspection (explicitly distinguished from live recalculation), formula & value search, range selection/copy/export, and Dataset Mode (`d` / `:Specio table`) projecting any range into full filterable/sortable Table view without altering the workbook.
+  - Powered by `calamine` plus a streaming XML layout reader with upfront ZIP Central Directory security validation (rejects encrypted/legacy OLE2 `.xls` files, corrupt archives, excessive entry counts, and zip-bomb decompression ratios).
+  - **Source-faithful spreadsheet presentation (ADR-009)**: renders sheets from `A1` in `source` mode (default), `compact` mode, or `semantic` mode using the workbook's own column widths, row heights, text wrapping, text overflow into blank neighbors, alignment, fonts, fills, borders, gridline visibility, frozen panes, merged regions, hidden rows/columns/sheets, and locale-aware Excel number/date formatting (`workbook.locale` or `v:lc_time`), with 4.5:1 WCAG AA contrast lifting for source font colors on terminal backgrounds and 3:1 lifting for borders.
+  - **Reversible viewer overrides**: `:Specio freeze` / `unfreeze` (`zf`/`zF`), `autofit [all]` (`=`/`g=`), `wrap` (`zw`), `gridlines`, `hidden` (`zh`), `presentation`, and `reset-view` adjust display locally without modifying the file.
+  - Lazy on-demand worksheet loading with bounded memory (at most 8 loaded sheets; inactive sheets capped at 2M cells) and 64-column viewport windows, live formula bar, Cell Inspector showing stored cached values, formulas, number formats, and source style facts, formula & value search, range selection/copy/export using stored values and absolute coordinates, and Dataset Mode (`d` / `:Specio table`) projecting any range into full filterable/sortable Table view.
 - **Log Event Stream & Live Follow**:
   - Compact byte-offset event indexing supporting standard ISO timestamped logs, JSON logs, logfmt, syslog, and plain unstructured text without hiding unparseable lines.
   - Automatic multiline stack-trace grouping (`at ...`, `Caused by:`, `Traceback`, `stack backtrace:`, indented continuations) with full Event Inspector displaying parsed structured `fields` and sanitized multiline bodies.
@@ -95,6 +97,13 @@ Verify your environment inside Neovim:
 | `:Specio events` | Switch workspace to Event Stream view (Logs / JSONL) |
 | `:Specio raw` | Switch workspace to Raw view |
 | `:Specio refresh` | Re-read active source from disk |
+| `:Specio freeze [cell]` / `unfreeze` | Freeze rows & columns before cursor or `cell` (e.g. `D5`) / unfreeze (Workbook view) |
+| `:Specio autofit [all]` | Fit active column (or visible columns with `all`) to loaded text (Workbook view) |
+| `:Specio wrap [on\|off\|toggle]` | Override text wrapping locally (Workbook view) |
+| `:Specio gridlines [on\|off\|toggle]` | Override gridline visibility locally (Workbook view) |
+| `:Specio hidden [on\|off\|toggle]` | Reveal or re-hide hidden rows & columns (Workbook view) |
+| `:Specio presentation <source\|compact\|semantic>` | Switch workbook presentation mode |
+| `:Specio reset-view` | Clear local view overrides and restore the workbook's own layout |
 | `:Specio close` | Close active workspace (or all workspaces) |
 | `:Specio profile` / `chart` / `install` / `update` | Planned commands (report clear status explanations) |
 
@@ -120,8 +129,31 @@ Verify your environment inside Neovim:
 | `y` / `e` | Copy selected cell or range / export (`csv`, `tsv`, `json`) |
 | `c` | Column visibility and reordering |
 | `>` / `<` | Widen / narrow current column |
+| `=` / `g=` | Autofit active / visible columns to loaded text |
 | `gd` | Jump to original source file & line |
 | `T` / `R` | Switch to Tree view (JSON/JSONL) / Raw view |
+| `r` / `?` / `q` | Refresh / contextual help / close workspace |
+
+### Workbook View (XLSX)
+
+| Key | Action |
+|---|---|
+| `h`, `j`, `k`, `l` | Navigate cells (supports Vim `[count]`; `j`/`k` move by logical row even on wrapped rows) |
+| `Shift+Up` / `Shift+Down` | Jump previous / next page of rows below frozen rows (also `PageUp` / `PageDown`) |
+| `Shift+Left` / `Shift+Right` | Jump previous / next screen of columns |
+| `gg`, `G`, `[n]G` | First / last row, or Excel row `n` |
+| `go` | Prompt to jump to an Excel cell (e.g. `D5`) or row number |
+| `0`, `$` | First / last column of the used range |
+| `]s` / `[s` / `w` | Next / previous worksheet / interactive worksheet picker |
+| `<CR>` | Open Cell Inspector (formula, stored cached value, number format, source style facts) |
+| `d` | Project a range into Dataset Mode (filterable/sortable Table view) |
+| `/` (`n` / `N`) | Search values and formulas; next / previous match |
+| `v` / `<Esc>` | Toggle rectangular range selection / clear selection & search |
+| `y` / `e` | Copy stored cell or range / export (`csv`, `tsv`, `json`) |
+| `>` / `<` | Widen / narrow active column |
+| `=` / `g=` | Autofit active / visible columns to loaded text |
+| `zf` / `zF` | Freeze rows & columns before cursor / unfreeze |
+| `zh` / `zw` | Toggle hidden rows & columns / toggle wrapping |
 | `r` / `?` / `q` | Refresh / contextual help / close workspace |
 
 ### Tree View (JSON / JSONL)
@@ -178,6 +210,17 @@ require("specio").setup({
     min_column_width = 6,
     max_column_width = 40,
     overscan = 20,
+    frozen_columns = 0,  -- keep the first N visible columns on screen
+    gridlines = "none",  -- "none" | "vertical"
+    wrap = false,        -- wrap text cells (up to 8 lines per row)
+  },
+  workbook = {
+    initial_view = "spreadsheet", -- "spreadsheet" | "dataset"
+    show_formula_bar = true,
+    presentation = "source",      -- "source" | "compact" | "semantic"
+    locale = nil,                 -- month/day names, e.g. "pt_BR"; nil follows v:lc_time
+    max_row_lines = 8,            -- tallest row in screen lines
+    reveal_hidden = false,        -- start with hidden rows & columns shown
   },
   keymaps = {
     enabled = true,
@@ -186,6 +229,12 @@ require("specio").setup({
     search = "/",
     filter = "f",
     sort = "s",
+    autofit = "=",
+    autofit_all = "g=",
+    freeze = "zf",
+    unfreeze = "zF",
+    toggle_hidden = "zh",
+    toggle_wrap = "zw",
   },
 })
 ```
@@ -235,7 +284,6 @@ Measured locally via `./scripts/bench_csv.sh` using the release `specio-core` bi
 
 ## Known Limitations
 
-- Very wide tables (`> 500` columns) currently fetch the first 500 columns per page; horizontal backend column paging for `> 500`-column datasets will be added if needed.
 - XLSX formulas display their stored cached results (Specio intentionally does not recalculate spreadsheets). Legacy binary `.xls` and encrypted `.xlsx` workbooks are rejected with actionable diagnostics.
 - Prebuilt binary downloads (`:Specio install` / `:Specio update`) are not yet published (Phase 6).
 - `stylua` and `luacheck` are configured (`.stylua.toml`, `.luacheckrc`) but require installing those tools to run locally.
@@ -245,7 +293,7 @@ Measured locally via `./scripts/bench_csv.sh` using the release `specio-core` bi
 - **Phase 0 (Done)**: Repo setup, ADRs, MessagePack-RPC v1 protocol, Rust core, async Lua client, lifecycle, health check.
 - **Phase 1 (Done)**: CSV/TSV byte-offset adapter, virtualized Table view, Raw view, Cell Inspector, filter/sort/search/export, source jump.
 - **Phase 2 (Done)**: RFC 8259 JSON parser, Hierarchical Tree view, lazy children & recursive expand, structural search with auto-expand, JSON Pointer/JSONPath, JSON array-of-objects Table projection, byte-offset JSONL with malformed record isolation and per-record Tree inspection.
-- **Phase 3 (Done)**: XLSX workbook adapter (`calamine`), archive security guards, lazy multi-sheet navigation (`]s`/`[s`/`w`), original offset/sparse coordinates, merged cells, live formula bar & cached-value inspector, range export, and Dataset Mode Table projection.
+- **Phase 3 (Done)**: XLSX workbook adapter (`calamine` + streaming XML layout reader), archive security guards, source-faithful spreadsheet presentation (ADR-009: styles, borders, widths, heights, wrapping, frozen panes, merges, hidden dimensions, locale-aware number/date formatting, viewer overrides), lazy bounded multi-sheet navigation (`]s`/`[s`/`w`), live formula bar & cached-value inspector, range export, and Dataset Mode Table projection.
 - **Phase 4 (Done)**: Log event stream adapter (`.log` + `.jsonl` Event Stream view), multi-format parser, multiline stack-trace grouping, severity/text/regex filtering, live tailing with partial-line deferral and rotation/truncation reload, and Event Inspector.
 - **Phase 5 (Next)**: Public `specio.inspect()` in-memory API, column profiling, terminal-native charts.
 - **Phase 6**: Cross-platform GitHub Release binaries with SHA-256 verification and `:Specio install`/`update`.

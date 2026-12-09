@@ -1,8 +1,8 @@
 # ADR-009: Source-Faithful Spreadsheet Presentation and a Shared Grid Renderer
 
-- **Status**: Proposed. Gates G1–G5 below must be answered before acceptance.
+- **Status**: Accepted (2026-12-09). All gates G1–G5 are met.
 - **Date**: 2026-12-08
-- **Amends** (on acceptance): ADR-003 / `docs/protocol.md` (additive fields and one method),
+- **Amends**: ADR-003 / `docs/protocol.md` (additive fields and one method),
   ADR-004 (workbook presentation metadata), ADR-006 (§4 wording; four-region composition)
 - **Design**: [`docs/design/spreadsheet-presentation.md`](../design/spreadsheet-presentation.md)
 - **Numbering**: ADR-008 (binary inspection) is reserved on branch `spike/adr-008-binary-poc`.
@@ -81,7 +81,7 @@ fetching columns beyond 500 (design §2.4, F1).
 | G4 | Do the width, height and color conversions produce readable, recognizable output on real Excel, LibreOffice and Google Sheets files in dark and light colorschemes? | A manual checklist with screenshots on a real-file corpus |
 | G5 | Is the `semantic` presentation byte-identical, in buffer text and extmarks, to today's Workbook view? | Render goldens captured before the refactor |
 
-### Gate status (2026-12-08)
+### Gate status (2026-12-09)
 
 - **G1: met.** Medians of 5 interleaved runs: open + load "Data" 887 → 759 ms, RSS 640 → 564 MiB;
   the parity test passes on every fixture sheet (A3).
@@ -91,9 +91,16 @@ fetching columns beyond 500 (design §2.4, F1).
   namespace, a selection overlay changes the attribute, and closing the last workbook clears the
   group. Dropping `nvim_win_set_hl_ns` fails the test. The fallback is not needed.
 - **G3: met.** "Wide" move at 240×60: 1.98 → 2.35 ms (1.19×), median of 5 interleaved runs (A4).
-- **G4: open.** Waiting for real-world workbooks (design §15, Q4). Deliveries A–D are built
-  (design §13). A headless sweep over 12 colorschemes, 4 layouts and 4 window sizes passed
-  (design §13.1), but it cannot judge real files or real terminals, which is what G4 asks.
+- **G4: met.** Verified on 25 real-world workbooks (43 sheets) saved by Microsoft Excel (Windows,
+  macOS, Online), LibreOffice Calc (5.1–25.8), and Google Sheets across 8 dark/light and
+  `termguicolors`/`notermguicolors` combinations, narrow 80×24 ASCII mode, cursor scrolling, and
+  live Inspector `WinResized` splits (0 failures, 0 layout diagnostics, 0 width overflows, 0
+  contrast violations across 90 style checks and 1,464 highlight group checks), alongside direct
+  terminal review against Excel in dark and light schemes. Review drove final refinements
+  (4.5:1 WCAG AA text contrast lifting on terminal backgrounds, `round(width)` column sizing,
+  unscrolled frozen-seam overflow, left-scroll `◀` indicator, `nvim_strwidth` resize safety) and
+  caught backslash ZIP part paths from Windows exporters, fixed and regression-tested in
+  `core/src/adapters/xlsx_layout.rs`.
 - **G5: met.** Every A1 golden passes unchanged in `semantic`. D3 later changed one line on
   purpose in two 40×16 goldens: the worksheet tab bar now scrolls to keep the active tab in view
   (design §13.1). The rest of each golden is unchanged.

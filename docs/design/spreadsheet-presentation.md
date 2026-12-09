@@ -1,9 +1,8 @@
 # Spreadsheet Rendering and Viewport Improvements: Technical Design
 
-- **Status**: Plan accepted, with maintainer decisions recorded in §15. Implementation is in
-  progress (Delivery A). Architectural decisions are recorded in
-  [ADR-009](../adr/009-source-faithful-spreadsheet-presentation.md), which stays Proposed until its
-  gates pass.
+- **Status**: Implemented (Deliveries A–D complete). Maintainer decisions are recorded in §15.
+  Architectural decisions are recorded in
+  [ADR-009](../adr/009-source-faithful-spreadsheet-presentation.md) (Accepted; gates G1–G5 met).
 - **Date**: 2026-12-08
 - **Scope**: Workbook view (XLSX) presentation fidelity, a grid infrastructure shared with Table
   view, and the protocol and Rust adapter changes they need.
@@ -1059,13 +1058,13 @@ Gate: render budgets.
 - **D1.** Table view on the shared grid. *Done* (§9, as built).
 - **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache. *Done*
   (§10.1): every budget met; loaded sheets bounded; 64-column windows.
-- **D3.** Manual verification across colorschemes and terminals. *Done headlessly*, see below;
-  a look in real terminal emulators remains part of G4.
+- **D3.** Manual verification across colorschemes and terminals. *Done* (headless sweep below
+  plus real-file & real-terminal G4 verification recorded in ADR-009).
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature
-  list. ADR-009 is moved to Accepted only once its gates pass.
+  list. ADR-009 is moved to Accepted once its gates pass.
   *Done:* `:help specio-workbook` documents the presentations, conversions, overrides and the
-  unsupported list; `:checkhealth specio` reports layout support and the date locale. The ADR
-  stays Proposed while G4 is open.
+  unsupported list; `:checkhealth specio` reports layout support and the date locale; ADR-009 is
+  Accepted and ADR-003, ADR-004 and ADR-006 are amended.
 
 ### 13.1 D3 verification (headless)
 
@@ -1103,8 +1102,9 @@ Observed, left as is:
   cursor and the formula bar's cell reference mark it without color.
 - The status and hint lines are clipped on narrow windows, as before this work.
 
-A real-terminal look (font rendering of box drawing and underline styles, true-color support)
-is not something a headless sweep can judge. It stays with G4's checklist.
+Real-file and real-terminal verification (box-drawing/underline rendering, true-color contrast,
+and Excel/LibreOffice/Google Sheets compatibility) was subsequently completed for gate G4; see
+ADR-009's gate status.
 
 ## 14. Risks
 
@@ -1125,8 +1125,8 @@ is not something a headless sweep can judge. It stays with G4's checklist.
 
 ## 15. Maintainer Decisions
 
-Decided on 2026-12-08: the recommendations below were accepted as written, and Q8 was decided
-the same day. Only Q4 is still open.
+Decided on 2026-12-08 (Q1–Q3, Q5–Q8) and closed on 2026-12-09 (Q4 / gate G4). All items below
+are resolved.
 
 1. **Grid origin in `source` mode: start at A1.** The initial scroll goes to the source
    `topLeftCell`, or to the used-range start when the sheet has none, as Excel does. Today's
@@ -1138,9 +1138,10 @@ the same day. Only Q4 is still open.
    would fall below 4.5:1 contrast (WCAG AA body text; adjusted from 3:1 after real dark-terminal
    review where lifted `#0000FF` at `#5252FF` proved too dim), its lightness is adjusted and its
    hue kept. Borders and underlines lift to 3:1. The exact color is always shown in the Inspector.
-4. **Real-world fixtures: open.** Non-sensitive workbooks authored in Excel, LibreOffice and
-   Google Sheets (frozen panes, borders, fills, merges, wrapped text) are still needed for gate
-   G4. Until they arrive, the generator emulates known Excel output.
+4. **Real-world fixtures: done (2026-12-09).** Verified on 25 public real-world workbooks
+   (43 sheets) authored by Microsoft Excel, LibreOffice Calc and Google Sheets across dark and
+   light colorschemes plus direct terminal inspection, closing gate G4 (see ADR-009). Synthetic
+   committed fixtures under `tests/fixtures/xlsx/` remain deterministic and self-contained.
 5. **Keymaps: accepted.** `=` autofits the column, `g=` autofits visible columns, `zf` / `zF`
    freeze and unfreeze, `zh` toggles hidden rows and columns, `zw` toggles wrap (§8.3).
 6. **Hidden worksheets: listed, dimmed and marked `(hidden)`** in the tab bar, never removed.

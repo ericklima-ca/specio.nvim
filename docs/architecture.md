@@ -119,8 +119,7 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
 
 - **Implemented**: Phases 0–4 (foundation and transport; CSV/TSV and Table view; JSON, JSONL and
   Tree view; XLSX and Workbook view; logs and Event Stream view), and source-faithful workbook
-  presentation (ADR-009, Deliveries A–D; the ADR stays Proposed until gate G4, a check on
-  workbooks saved by Excel, LibreOffice and Google Sheets, passes).
+  presentation (ADR-009, Accepted; Deliveries A–D complete and gates G1–G5 met).
 - **Planned (reserved in architecture & protocol)**:
   - Phase 5: Public in-memory `specio.inspect()` API, column profiling, terminal charts.
   - Phase 6: Cross-platform release packaging, SHA-256 verified installer.

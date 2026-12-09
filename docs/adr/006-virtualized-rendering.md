@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-04
+- **Amended by**: [ADR-009](009-source-faithful-spreadsheet-presentation.md) (2026-12-09) — §4 clarified to single-buffer virtualization and four-region composition
 
 ## Context
 
@@ -22,8 +23,12 @@ keypress introduces noticeable cursor latency.
    visible viewport rows, backed by a bounded LRU page cache with configurable overscan (default 20
    rows). Moving within cached pages re-renders locally in single-digit milliseconds; crossing page
    boundaries triggers async prefetching guarded by `(source_revision, view_revision)`.
-4. **Synchronized frozen headers**: Header and footer live in compact, non-scrolling fixed windows
-   within the workspace layout whose column slice tracks `col_offset` in lockstep with the body.
+4. **Single-buffer virtualization and four-region composition** *(amended by ADR-009)*: Header,
+   footer, frozen rows, frozen columns, frozen corner, and the scrollable body are composed into
+   one virtualized workspace buffer from a single layout rather than synchronized fixed Neovim
+   windows. The shared 2-D page cache (`lua/specio/ui/grid/pages.lua`) fetches column windows
+   on demand and pins pages containing frozen rows and columns so frozen panes stay in lockstep
+   with horizontal and vertical scrolling.
 
 ## Consequences
 
