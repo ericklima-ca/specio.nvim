@@ -2362,6 +2362,10 @@ end
 
 function WorkbookView:scroll_page(factor)
   local body_h = self:_metrics()
+  if self:_freeze() then
+    -- A page is the scrolling part of the screen, below the frozen rows.
+    body_h = math.max(1, body_h - self:_freeze_rows(body_h).lines)
+  end
   local mag = math.max(1, math.floor(body_h * math.abs(factor)))
   self:move_rows(factor < 0 and -mag or mag)
 end

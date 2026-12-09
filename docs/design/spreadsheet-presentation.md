@@ -985,7 +985,9 @@ Gate: render budgets.
 - **C2.** Merged-region layout. *Done* (§7.5, as built).
 - **C3.** Hidden rows and columns, and reveal. *Done* (§7.7, as built).
 - **C4.** Viewer overrides, commands, keymaps, and `reset-view`. *Done* (§8.3, as built).
-- **C5.** Navigation, selection, copy and export across panes and hidden dimensions.
+- **C5.** Navigation, selection, copy and export across panes and hidden dimensions. *Done.*
+  Absolute coordinates made most of this hold already; the tests now pin it down. Paging moves
+  by the scrolling part of the screen, below the frozen rows.
 
 **Delivery D: integration and stabilization**
 

@@ -847,6 +847,64 @@ h.describe("Workbook view: source layouts", function()
     h.assert.eq(commands.complete("a", "Specio autofit a"), { "all" })
   end)
 
+  h.it("selects, copies, searches and pages across frozen panes and hidden cells", function()
+    with_session(nil, function(sess)
+      local wb = select(sess, "FreezeBoth")
+      -- A selection from the frozen corner into the scrolled body is one absolute rectangle.
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      wb.selection = { anchor_row = 0, anchor_col = 0 }
+      h.assert.truthy(wb:jump_to_ref("C40"))
+      settle(wb)
+      wb:render()
+      h.assert.matches(table.concat(buf_lines(sess), "\n"), "Sel A1:C40")
+      local copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      local lines = vim.split(copied, "\n", { trimempty = true })
+      h.assert.eq(#lines, 40)
+      h.assert.eq(lines[1], "A1\tB1\tC1")
+      h.assert.eq(lines[40], "A40\tB40\tC40")
+      wb.selection = nil
+
+      -- From the frozen row, j goes to row 2 and the body scrolls back to show it.
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      wb:move_rows(1)
+      settle(wb)
+      h.assert.eq({ wb:current_abs_coords() }, { 1, 0 })
+      h.assert.eq(wb.row_offset, 1)
+
+      -- A page moves by the scrolling part only.
+      local body_h = wb:_metrics()
+      wb:scroll_page(1)
+      h.assert.eq(wb.cursor_rel_row, 1 + body_h - wb:_freeze_rows(body_h).lines)
+
+      -- Search lands in the body; the frozen band stays.
+      wait_cb(function(done)
+        wb:run_search_input("C35", done)
+      end)
+      settle(wb)
+      wb:render()
+      h.assert.eq({ wb:current_abs_coords() }, { 34, 2 })
+      local _, order = grid_rows(sess)
+      h.assert.eq(order[1], 1, "row 1 is still frozen on top")
+      h.assert.truthy(vim.tbl_contains(order, 35))
+
+      -- Hidden cells are in what a selection copies, as the status line says.
+      wb = select(sess, "Hidden")
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      wb.selection = { anchor_row = 0, anchor_col = 0 }
+      h.assert.truthy(wb:jump_to_ref("C3"))
+      settle(wb)
+      copied = wait_cb(function(done)
+        wb:yank_selection(done)
+      end)
+      h.assert.eq(vim.split(copied, "\n", { trimempty = true }), { "A1\tB1\tC1", "A2\tB2\tC2", "A3\tB3\tC3" })
+    end)
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)
