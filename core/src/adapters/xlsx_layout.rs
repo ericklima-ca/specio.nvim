@@ -275,8 +275,30 @@ pub fn build_registry(palette: &[Style]) -> StyleRegistry {
 // Package resolution
 // ------------------------------------------------------------------------------------------------
 
+/// Find an archive entry by OPC part path: fast exact lookup first, then matching `\` as `/`
+/// and ASCII case-insensitively for Windows exporters and mixed-case packages.
+fn find_zip_entry<R: Read + Seek>(zip: &ZipArchive<R>, path: &str) -> Option<usize> {
+    if let Some(idx) = zip.index_for_name(path) {
+        return Some(idx);
+    }
+    let needle = path.trim_start_matches('/');
+    zip.file_names().enumerate().find_map(|(idx, raw)| {
+        let raw = raw.ok()?;
+        let trimmed = raw.trim_start_matches(['/', '\\']);
+        let normalized;
+        let cand = if trimmed.contains('\\') {
+            normalized = trimmed.replace('\\', "/");
+            normalized.as_str()
+        } else {
+            trimmed
+        };
+        cand.eq_ignore_ascii_case(needle).then_some(idx)
+    })
+}
+
 fn read_small_part<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<String> {
-    let entry = zip.by_name(path).ok()?;
+    let idx = find_zip_entry(zip, path)?;
+    let entry = zip.by_index(idx).ok()?;
     let mut out = String::new();
     entry
         .take(MAX_SMALL_PART_BYTES)
@@ -292,6 +314,13 @@ fn part_dir(path: &str) -> &str {
 
 /// Resolve a relationship target against the source part's directory, per OPC rules.
 pub fn resolve_target(base_dir: &str, target: &str) -> Option<String> {
+    let normalized;
+    let target = if target.contains('\\') {
+        normalized = target.replace('\\', "/");
+        normalized.as_str()
+    } else {
+        target
+    };
     let mut parts: Vec<&str> = if let Some(abs) = target.strip_prefix('/') {
         return normalize(abs.split('/'));
     } else {
@@ -950,7 +979,12 @@ pub fn load_sheet_presentation<R: Read + Seek>(
         ));
         return Ok(out);
     };
-    let entry = zip.by_name(path).map_err(|e| {
+    let Some(idx) = find_zip_entry(zip, path) else {
+        return Err(SpecioError::ParseError(format!(
+            "failed to open worksheet part '{path}': not found in archive"
+        )));
+    };
+    let entry = zip.by_index(idx).map_err(|e| {
         SpecioError::ParseError(format!("failed to open worksheet part '{path}': {e}"))
     })?;
     read_sheet_presentation(entry, sheet_name, registry, cancel)
@@ -1125,5 +1159,69 @@ mod tests {
             .diagnostics
             .iter()
             .any(|d| d.message.contains("incomplete")));
+    }
+
+    #[test]
+    fn resolves_backslash_and_mixed_case_zip_parts() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default();
+            for (name, body) in [
+                (
+                    "_rels\\.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl\workbook.xml"/>
+                       </Relationships>"#,
+                ),
+                (
+                    "xl\\workbook.xml",
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                         <sheets><sheet name="Summary" sheetId="1" r:id="rId1"/></sheets>
+                       </workbook>"#,
+                ),
+                (
+                    "xl\\_rels\\workbook.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets\sheet1.xml"/>
+                       </Relationships>"#,
+                ),
+                (
+                    "XL\\WorkSheets\\Sheet1.XML",
+                    r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                         <sheetViews><sheetView showGridLines="0"><pane xSplit="1" ySplit="2" topLeftCell="B3" state="frozen"/></sheetView></sheetViews>
+                         <cols><col min="1" max="1" width="18" customWidth="1"/></cols>
+                         <sheetData><row r="1"><c r="A1" s="1"><v>1</v></c></row></sheetData>
+                       </worksheet>"#,
+                ),
+            ] {
+                zw.start_file(name, opts).unwrap();
+                zw.write_all(body.as_bytes()).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        buf.set_position(0);
+        let mut archive = ZipArchive::new(buf).unwrap();
+        let parts = resolve_package(&mut archive);
+        assert_eq!(
+            parts.sheet_part("Summary"),
+            Some("xl/worksheets/sheet1.xml")
+        );
+        let reg =
+            StyleRegistry::from_palette(vec![PresentationStyle::default(); 4], None, None, None);
+        let p = load_sheet_presentation(&mut archive, &parts, "Summary", &reg, &CancelToken::new())
+            .unwrap();
+        assert!(!p.layout.show_grid_lines);
+        assert_eq!(p.layout.pane.kind, PaneKind::Frozen);
+        assert_eq!(
+            (p.layout.pane.frozen_rows, p.layout.pane.frozen_cols),
+            (2, 1)
+        );
+        assert_eq!(p.layout.columns.len(), 1);
+        assert!(p.layout.diagnostics.is_empty());
     }
 }
