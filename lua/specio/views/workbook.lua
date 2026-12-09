@@ -1075,7 +1075,9 @@ function WorkbookView:_row_lines(r)
   if self:_row_hidden(r) then
     return 0
   end
-  if self:presentation() ~= "source" then
+  local source = self:presentation() == "source"
+  local wrapping = self:_wrapping()
+  if not source and not wrapping then
     return 1
   end
   local cache = self._heights
@@ -1093,12 +1095,12 @@ function WorkbookView:_row_lines(r)
   end
   local cap = config.get().workbook.max_row_lines
   local lines = 1
-  local ht = row.height_pt ~= vim.NIL and row.height_pt or nil
+  local ht = source and row.height_pt ~= vim.NIL and row.height_pt or nil
   if ht then
     local lay = self.sheet_layout and self.sheet_layout.layout
     local default = (lay and lay.default_row_height ~= vim.NIL and lay.default_row_height) or 15
     lines = math.floor(ht / math.max(1, default) + 0.5)
-  else
+  elseif wrapping then
     for _, wc in ipairs(row.cells or {}) do
       local st = wc.style_id and self.styles[tonumber(wc.style_id)]
       local merged = wc.merge and wc.merge ~= vim.NIL
@@ -2085,7 +2087,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   self._render_decimal = self:_decimal_mark()
   local sel = self:selection_bounds_rel()
   local mode = self:presentation()
-  local gridlines = mode == "source" and lay.layout.show_grid_lines == true
+  local gridlines = self:_gridlines()
   if not self.style_acquired then
     self.style_acquired = true
     grid_style.acquire()
@@ -2106,7 +2108,7 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   end
   local padding_row = { cells = {} }
   local padding_cache -- composed padding row without its gutter, shared by all padding rows
-  local wrapping = mode == "source"
+  local wrapping = self:_wrapping()
   -- Draw row `r` in at most `room` lines; returns the lines used.
   local revealing = self:_reveal_hidden()
   local function emit_row(r, room)
@@ -2307,6 +2309,8 @@ function WorkbookView:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w
   local reduced = (band and band.reduced) or (fcols and fcols.reduced)
   self._freeze_note = (reduced and "frozen pane reduced (window too small)")
     or (self.freeze_suspended and "freeze suspended")
+    or (type(self.freeze_override) == "table" and "viewer freeze")
+    or (self.freeze_override == false and lay.layout.pane and lay.layout.pane.kind == "frozen" and "unfrozen")
     or (lay.layout.pane and lay.layout.pane.kind == "split_unsupported" and "split panes shown as one")
     or nil
   self._render_counts = nil
@@ -2459,6 +2463,201 @@ function WorkbookView:resize_current_column(delta)
   self:render()
   -- Columns past the loaded window(s) may have come into view.
   self:ensure_viewport_loaded()
+end
+
+-- === Viewer overrides (design §8.3): never written back, all undone by reset_view ===
+
+---Whether source wrapping applies: on in source view unless turned off, off in compact view
+---unless turned on.
+function WorkbookView:_wrapping()
+  local mode = self:presentation()
+  if mode == "source" then
+    return self.wrap_override ~= false
+  end
+  return mode == "compact" and self.wrap_override == true
+end
+
+---Whether gridlines are drawn: the sheet's setting in source view, none in compact view,
+---unless toggled.
+function WorkbookView:_gridlines()
+  if self.gridlines_override ~= nil then
+    return self.gridlines_override
+  end
+  local lay = self.sheet_layout and self.sheet_layout.layout
+  return self:presentation() == "source" and lay ~= nil and lay.show_grid_lines == true
+end
+
+---Refresh after an override changed what rows and columns look like.
+function WorkbookView:_after_override()
+  self:_invalidate_heights()
+  self:clamp_cursor()
+  self:render()
+  self:ensure_viewport_loaded()
+end
+
+---@param msg string
+---@return boolean false
+local function source_only(msg)
+  vim.notify("Specio: " .. msg .. " needs the source or compact view", vim.log.levels.WARN)
+  return false
+end
+
+---Freeze rows above and columns left of `ref` (default: the cursor), from the top-left cell
+---on screen, as Excel's Freeze Panes does. A viewer override; the file is not changed.
+---@param ref? string e.g. "B4"
+---@return boolean ok
+function WorkbookView:freeze_at(ref)
+  if not self:_absolute() then
+    return source_only("freezing")
+  end
+  local r, c
+  if ref and ref ~= "" then
+    r, c = M.parse_cell_ref(ref)
+    if not r then
+      vim.notify("Specio: freeze expects a cell such as B4", vim.log.levels.WARN)
+      return false
+    end
+  else
+    r, c = self:current_abs_coords()
+  end
+  local fz = self:_freeze()
+  local r0 = fz and fz.r1 > fz.r0 and fz.r0 or self.row_offset
+  local c0 = fz and fz.c1 > fz.c0 and fz.c0 or self.col_offset
+  local r1, c1 = math.max(r0, r), math.max(c0, c)
+  if r1 == r0 and c1 == c0 then
+    self.freeze_override = false
+  else
+    self.freeze_override = { r0 = r0, r1 = r1, c0 = c0, c1 = c1 }
+    self.row_offset = math.max(self.row_offset, r1)
+    self.col_offset = math.max(self.col_offset, c1)
+  end
+  self.freeze_suspended = nil
+  self:_after_override()
+  return true
+end
+
+---Remove any freeze, the source's included, until `reset_view`.
+function WorkbookView:unfreeze()
+  if not self:_absolute() then
+    return source_only("unfreezing")
+  end
+  self.freeze_override = false
+  self.freeze_suspended = nil
+  self:_after_override()
+  return true
+end
+
+---Fit the active column, or every visible column, to the text loaded for it (at most 2,000
+---cached rows; never a scan of the sheet). A viewer width override, 1 to 255 cells.
+---@param all? boolean
+function WorkbookView:autofit(all)
+  local targets = {}
+  if all then
+    local _, win_w = self:_metrics()
+    for _, t in ipairs(axis.visible(self:_col_axis(win_w), self.col_offset)) do
+      targets[#targets + 1] = t.index
+    end
+    for _, t in ipairs(self:_freeze_cols(win_w).tracks) do
+      targets[#targets + 1] = t.index
+    end
+  else
+    targets[1] = select(2, self:current_abs_coords())
+  end
+  local widest = {}
+  local seen = 0
+  for _, page in pairs(self.pages.pages) do
+    for i, row in ipairs(page.rows or {}) do
+      if seen >= 2000 then
+        break
+      end
+      seen = seen + 1
+      local r = (page.row_offset or 0) + i - 1
+      for _, c in ipairs(targets) do
+        local view = row.cells and row.cells[c + 1] and self:_cell_view(row, r, c)
+        if view and view ~= PADDING_CELL and not view.merged then
+          local w = vim.fn.strdisplaywidth(view.text or "") + ((view.style and view.style.indent) or 0)
+          widest[c] = math.max(widest[c] or 0, w)
+        end
+      end
+    end
+  end
+  local fitted = 0
+  for _, c in ipairs(targets) do
+    if widest[c] and widest[c] > 0 then
+      self.col_widths[c] = math.max(1, math.min(255, widest[c]))
+      fitted = fitted + 1
+    end
+  end
+  self:_after_override()
+  return fitted
+end
+
+---@param on? boolean default: toggle
+function WorkbookView:toggle_wrap(on)
+  if not self:_absolute() then
+    return source_only("wrapping")
+  end
+  if on == nil then
+    on = not self:_wrapping()
+  end
+  self.wrap_override = on
+  self:_after_override()
+  return true
+end
+
+---@param on? boolean default: toggle
+function WorkbookView:toggle_gridlines(on)
+  if not self:_absolute() then
+    return source_only("gridlines")
+  end
+  if on == nil then
+    on = not self:_gridlines()
+  end
+  self.gridlines_override = on
+  self:_after_override()
+  return true
+end
+
+---Switch between source, compact and semantic views, keeping the cursor on the same cell.
+---@param mode string|nil nil returns to the configured mode
+---@return boolean ok
+function WorkbookView:set_presentation(mode)
+  if mode ~= nil and mode ~= "source" and mode ~= "compact" and mode ~= "semantic" then
+    vim.notify("Specio: presentation must be source, compact or semantic", vim.log.levels.WARN)
+    return false
+  end
+  local was_absolute = self:_absolute()
+  local abs_r, abs_c = self:current_abs_coords()
+  self.presentation_override = mode
+  if mode ~= nil and mode ~= "semantic" and not self:_core_has_presentation() then
+    vim.notify("Specio: this specio-core has no source layouts; staying in semantic view", vim.log.levels.WARN)
+  end
+  if self:_absolute() ~= was_absolute then
+    -- Semantic view addresses the used range, source layouts the sheet from A1.
+    self:invalidate_cache()
+    local origin_r, origin_c = self:_origin()
+    self.cursor_rel_row = math.max(0, abs_r - origin_r)
+    self.cursor_rel_col = math.max(0, abs_c - origin_c)
+    self.row_offset, self.col_offset = self.cursor_rel_row, self.cursor_rel_col
+  end
+  self:_after_override()
+  return true
+end
+
+---Drop every viewer override: widths, freezes, revealed cells, wrap, gridlines and the
+---presentation mode. The source's own presentation comes back; the cursor stays.
+function WorkbookView:reset_view()
+  self.col_widths = {}
+  self.freeze_override = nil
+  self.freeze_suspended = nil
+  self.reveal_hidden_override = nil
+  self.wrap_override = nil
+  self.gridlines_override = nil
+  if self.presentation_override ~= nil then
+    self:set_presentation(nil)
+    return
+  end
+  self:_after_override()
 end
 
 -- === Worksheets ===
@@ -3049,6 +3248,16 @@ function WorkbookView:bind_keymaps()
   map(km.export, function() self:open_export_prompt() end, "Specio Workbook: export range")
   map(km.resize_wider, function() self:resize_current_column(4) end, "Specio Workbook: widen column")
   map(km.resize_narrower, function() self:resize_current_column(-4) end, "Specio Workbook: narrow column")
+  map(km.autofit, function() self:autofit(false) end, "Specio Workbook: fit column to its text")
+  map(km.autofit_all, function() self:autofit(true) end, "Specio Workbook: fit visible columns")
+  map(km.freeze, function() self:freeze_at() end, "Specio Workbook: freeze at the cursor")
+  map(km.unfreeze, function() self:unfreeze() end, "Specio Workbook: unfreeze")
+  map(km.toggle_hidden, function()
+    if self:_absolute() then
+      self:toggle_reveal_hidden()
+    end
+  end, "Specio Workbook: show or hide hidden rows and columns")
+  map(km.toggle_wrap, function() self:toggle_wrap() end, "Specio Workbook: toggle wrapping")
   map(km.refresh, function() self.session:refresh() end, "Specio Workbook: refresh")
   map(km.help, function() help_ui.open("workbook") end, "Specio Workbook: help")
   map(km.close, function() self.session:close() end, "Specio Workbook: close")

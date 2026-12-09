@@ -774,6 +774,79 @@ h.describe("Workbook view: source layouts", function()
     end)
   end)
 
+  h.it("applies viewer overrides from commands and keys, and resets to the source", function()
+    local commands = require("specio.commands")
+    local function run(...)
+      commands.execute({ fargs = { ... } })
+      local wb = require("specio.session").current().views.workbook
+      settle(wb)
+      wb:render()
+      return table.concat(buf_lines(require("specio.session").current()), "\n")
+    end
+    with_session(nil, function(sess)
+      vim.api.nvim_set_current_win(sess.workspace.win)
+      local wb = select(sess, "Plain")
+      h.assert.truthy(vim.fn.maparg("zf", "n", false, true).buffer == 1, "zf is mapped in the view")
+
+      -- freeze B2: row 1 and column A, as Excel's Freeze Panes at B2.
+      local text = run("freeze", "B2")
+      h.assert.eq(wb:_freeze(), { r0 = 0, r1 = 1, c0 = 0, c1 = 1 })
+      h.assert.matches(text, "┃")
+      h.assert.matches(text, "viewer freeze")
+      text = run("unfreeze")
+      h.assert.falsy(text:find("┃", 1, true))
+
+      -- gridlines and presentation.
+      run("gridlines", "off")
+      h.assert.eq(count_marks(sess, "^SpecioGridLine$"), 0)
+      run("gridlines", "on")
+      h.assert.truthy(count_marks(sess, "^SpecioGridLine$") > 0)
+      h.assert.truthy(wb:jump_to_ref("B3"))
+      settle(wb)
+      text = run("presentation", "semantic")
+      h.assert.matches(text, "Spreadsheet mode")
+      h.assert.eq({ wb:current_abs_coords() }, { 2, 1 }, "the cursor stays on B3")
+      text = run("presentation", "source")
+      h.assert.matches(text, "Source view")
+      h.assert.eq({ wb:current_abs_coords() }, { 2, 1 })
+
+      -- A sheet frozen in the source: unfreeze, then reset-view brings the freeze back.
+      wb = select(sess, "FreezeBoth")
+      text = run("unfreeze")
+      h.assert.matches(text, "unfrozen")
+      h.assert.eq(wb:_freeze(), nil)
+      text = run("reset-view")
+      h.assert.truthy(wb:_freeze() ~= nil, "the source freeze is back")
+      h.assert.falsy(text:find("unfrozen", 1, true))
+
+      -- autofit sets a viewer width from loaded text; reset-view drops it.
+      wb = select(sess, "Overflow")
+      h.assert.truthy(wb:jump_to_ref("A1"))
+      settle(wb)
+      run("autofit")
+      h.assert.truthy(wb.col_widths[0] and wb.col_widths[0] > 10, "column A fits its long text")
+      run("reset-view")
+      h.assert.eq(wb.col_widths[0], nil)
+
+      -- wrap: off and back on with zw.
+      wb = select(sess, "Wrap")
+      h.assert.eq(wb:_row_lines(0), 6)
+      run("wrap", "off")
+      h.assert.eq(wb:_row_lines(0), 1)
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("zw", true, false, true), "x", false)
+      h.assert.eq(wb:_row_lines(0), 6, "zw turns it back on")
+
+      -- hidden: shown on request, hidden again.
+      wb = select(sess, "Hidden")
+      text = run("hidden", "on")
+      h.assert.matches(text, "\n%s+A%s+B%s+C")
+      text = run("hidden", "off")
+      h.assert.matches(text, "\n%s+A%s+C%s+E")
+    end)
+    h.assert.eq(commands.complete("", "Specio presentation "), { "source", "compact", "semantic" })
+    h.assert.eq(commands.complete("a", "Specio autofit a"), { "all" })
+  end)
+
   h.it("leaves no Specio workspace behind", function()
     client_mod.reset_shared()
     h.assert.truthy(true)

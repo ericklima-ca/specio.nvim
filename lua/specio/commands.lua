@@ -16,6 +16,23 @@ local SUBCOMMANDS = {
   "close",
   "install",
   "update",
+  -- Workbook viewer overrides (source and compact views; the file never changes)
+  "freeze",
+  "unfreeze",
+  "autofit",
+  "wrap",
+  "gridlines",
+  "hidden",
+  "presentation",
+  "reset-view",
+}
+
+local ARGS = {
+  autofit = { "all" },
+  wrap = { "toggle", "on", "off" },
+  gridlines = { "toggle", "on", "off" },
+  hidden = { "toggle", "on", "off" },
+  presentation = { "source", "compact", "semantic" },
 }
 
 function M.complete(arg_lead, cmd_line)
@@ -27,6 +44,12 @@ function M.complete(arg_lead, cmd_line)
   end
   if parts[2] == "open" then
     return vim.fn.getcompletion(arg_lead, "file")
+  end
+  local choices = ARGS[parts[2]]
+  if choices then
+    return vim.tbl_filter(function(c)
+      return vim.startswith(c, arg_lead)
+    end, choices)
   end
   return {}
 end
@@ -45,6 +68,78 @@ local function switch_active_view(view_name)
     vim.notify("Specio: " .. reason, vim.log.levels.WARN)
   end
 end
+
+---The active Workbook view, or nil with a warning.
+local function active_workbook()
+  local sess = session_mod.current()
+  if not sess or sess.active_view ~= "workbook" or not sess.views.workbook then
+    vim.notify("Specio: this command works in the Workbook view", vim.log.levels.WARN)
+    return nil
+  end
+  return sess.views.workbook
+end
+
+---"on" / "off" / "toggle" (or nothing) as true / false / nil.
+local function switch_arg(arg)
+  if arg == "on" then
+    return true, true
+  elseif arg == "off" then
+    return false, true
+  elseif arg == nil or arg == "" or arg == "toggle" then
+    return nil, true
+  end
+  vim.notify("Specio: expected on, off or toggle", vim.log.levels.WARN)
+  return nil, false
+end
+
+local WORKBOOK_COMMANDS = {
+  freeze = function(wb, arg)
+    wb:freeze_at(arg)
+  end,
+  unfreeze = function(wb)
+    wb:unfreeze()
+  end,
+  autofit = function(wb, arg)
+    if arg ~= nil and arg ~= "" and arg ~= "all" then
+      vim.notify("Specio: :Specio autofit [all]", vim.log.levels.WARN)
+      return
+    end
+    wb:autofit(arg == "all")
+  end,
+  wrap = function(wb, arg)
+    local on, ok = switch_arg(arg)
+    if ok then
+      wb:toggle_wrap(on)
+    end
+  end,
+  gridlines = function(wb, arg)
+    local on, ok = switch_arg(arg)
+    if ok then
+      wb:toggle_gridlines(on)
+    end
+  end,
+  hidden = function(wb, arg)
+    local on, ok = switch_arg(arg)
+    if not ok then
+      return
+    end
+    if not wb:_absolute() then
+      vim.notify("Specio: hidden cells need the source or compact view", vim.log.levels.WARN)
+      return
+    end
+    wb:toggle_reveal_hidden(on)
+  end,
+  presentation = function(wb, arg)
+    if not arg or arg == "" then
+      vim.notify("Specio: presentation is " .. wb:presentation(), vim.log.levels.INFO)
+      return
+    end
+    wb:set_presentation(arg)
+  end,
+  ["reset-view"] = function(wb)
+    wb:reset_view()
+  end,
+}
 
 function M.execute(cmd_opts)
   local args = cmd_opts.fargs or {}
@@ -103,6 +198,14 @@ function M.execute(cmd_opts)
       view:jump_to_row(num - 1)
     elseif view and view.jump_to_line then
       view:jump_to_line(num - 1)
+    end
+    return
+  end
+
+  if WORKBOOK_COMMANDS[sub] then
+    local wb = active_workbook()
+    if wb then
+      WORKBOOK_COMMANDS[sub](wb, args[2])
     end
     return
   end

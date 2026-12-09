@@ -757,6 +757,22 @@ The existing `>` and `<` keep resizing.
 Autofit samples loaded pages only (at most 2,000 rows) and runs synchronously on cached data. It
 never triggers a full scan.
 
+*As built (C4):*
+
+- `:Specio wrap`, `gridlines` and `hidden` take `on`, `off` or `toggle` (the default).
+  `:Specio presentation` without an argument reports the current mode.
+- `freeze` freezes from the top-left cell on screen (the band's start when already frozen),
+  so `freeze B4` with the sheet scrolled to row 10 freezes nothing above row 10, as in Excel.
+  Freezing at the top-left cell itself unfreezes.
+- `wrap on` in compact view wraps there too; `wrap off` in source view keeps source row
+  heights and shows each wrapped cell's first line, marked as cut.
+- The status line says `viewer freeze` or `unfrozen` while a freeze override is active.
+- Freeze and reveal overrides are per sheet and end with a sheet switch; widths, wrap,
+  gridlines and presentation last until `reset-view`, which also brings back a source freeze
+  that `unfreeze` removed. The cursor stays on its cell, also across a switch to or from
+  `semantic` view.
+- The commands only act in the Workbook view and warn elsewhere.
+
 ## 9. Table View Integration (Delivery D)
 
 Table view adopts `axis`, `pages` (gaining column windows, which also fixes F1 there), `compose`
@@ -968,7 +984,7 @@ Gate: render budgets.
   *Done* (§7.6, as built).
 - **C2.** Merged-region layout. *Done* (§7.5, as built).
 - **C3.** Hidden rows and columns, and reveal. *Done* (§7.7, as built).
-- **C4.** Viewer overrides, commands, keymaps, and `reset-view`.
+- **C4.** Viewer overrides, commands, keymaps, and `reset-view`. *Done* (§8.3, as built).
 - **C5.** Navigation, selection, copy and export across panes and hidden dimensions.
 
 **Delivery D: integration and stabilization**

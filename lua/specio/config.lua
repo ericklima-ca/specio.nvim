@@ -75,6 +75,13 @@ M.defaults = {
     table = "T",
     resize_wider = ">",
     resize_narrower = "<",
+    -- Workbook source and compact views (viewer overrides; the file never changes)
+    autofit = "=",
+    autofit_all = "g=",
+    freeze = "zf",
+    unfreeze = "zF",
+    toggle_hidden = "zh",
+    toggle_wrap = "zw",
     clear_filters = "F",
     clear_sort = "S",
   },

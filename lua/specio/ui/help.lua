@@ -59,6 +59,9 @@ function M.open(view_name)
       { km.select .. " / Esc", "Toggle rectangular range selection / clear" },
       { km.yank .. " / " .. km.export, "Copy cell or range / export (CSV, TSV, JSON)" },
       { km.resize_wider .. " / " .. km.resize_narrower, "Widen / narrow active column" },
+      { km.autofit .. " / " .. km.autofit_all, "Fit active / visible columns to loaded text" },
+      { km.freeze .. " / " .. km.unfreeze, "Freeze rows and columns before the cursor / unfreeze" },
+      { km.toggle_hidden .. " / " .. km.toggle_wrap, "Show or hide hidden cells / toggle wrapping" },
       { km.refresh .. " / " .. km.close, "Refresh workbook / close workspace" },
     }
   elseif view_name == "tree" then
