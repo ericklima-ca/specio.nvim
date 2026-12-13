@@ -296,6 +296,6 @@ coordinates are returned by `table.inspect_cell`.
 - `session.changed`: `{ "session_id", "stale": true, "reason": "modified" | "deleted" }`
 - `core.diagnostic`: `{ "level": "info" | "warn" | "error", "message" }`
 
-## 8. Reserved Namespaces (Future Phases)
+## 8. Reserved Namespaces (Planned)
 
-- Phase 5: `profile.column`, in-memory `session.open` for `specio.inspect()`
+- Planned: `profile.column`, in-memory `session.open` for `specio.inspect()`
