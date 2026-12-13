@@ -19,14 +19,15 @@ unverified downloaded binaries introduces supply-chain risk.
       for source builds and development.
    3. User Neovim data directory (`vim.fn.stdpath("data") .. "/specio/bin/specio-core"`).
    4. `specio-core` on `PATH` if present.
-3. Release artifacts (Phase 6) will publish platform binaries (`macos-arm64`, `macos-x86_64`,
-   `linux-arm64`, `linux-x86_64`, `windows-x86_64`) alongside signed/published `SHA256SUMS`, and the
-   installer must verify SHA-256 checksums before moving the binary into place or executing it.
+3. GitHub Releases (`.github/workflows/release.yml`) publish platform binaries (`macos-arm64`,
+   `macos-x86_64`, `linux-arm64`, `linux-x86_64`, `windows-x86_64`) alongside `SHA256SUMS`, and
+   `lua/specio/core/installer.lua` enforces HTTPS (TLS >= 1.2) and verifies SHA-256 checksums on a
+   temporary file before marking executable or atomically moving the binary into place.
 4. `:checkhealth specio` validates Neovim version, binary discovery, version/protocol handshake, and
    active format adapters.
 
 ## Consequences
 
 - Safe by default: no unexpected network access on plugin load.
-- Clear separation between local source builds (available immediately in Phase 0/1) and GitHub
-  Release binary distribution (completed in Phase 6).
+- Clear separation between local source builds (`core/target/`) and verified GitHub Release binary
+  installation (`stdpath("data")/specio/bin/`).

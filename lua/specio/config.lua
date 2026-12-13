@@ -4,6 +4,8 @@ M.defaults = {
   core = {
     path = nil,
     auto_install = false,
+    repo = "ericklima-ca/specio.nvim",
+    version = nil, -- nil = match plugin version on install / latest on update; or e.g. "v0.1.0" / "latest"
     log_level = "warn",
     request_timeout_ms = 30000,
     shutdown_timeout_ms = 2000,
@@ -118,6 +120,25 @@ function M.validate_and_merge(opts)
   end
   if type(merged.core.auto_install) ~= "boolean" then
     error("specio.setup: core.auto_install must be a boolean", 2)
+  end
+  if
+    type(merged.core.repo) ~= "string"
+    or not merged.core.repo:match("^[%w._%-]+/[%w._%-]+$")
+  then
+    error("specio.setup: core.repo must be an 'owner/repo' string", 2)
+  end
+  if
+    merged.core.version ~= nil
+    and (
+      type(merged.core.version) ~= "string"
+      or (
+        merged.core.version ~= "latest"
+        and not merged.core.version:match("^v[0-9A-Za-z._%-]+$")
+      )
+      or merged.core.version:find("..", 1, true) ~= nil
+    )
+  then
+    error("specio.setup: core.version must be nil, 'latest', or a release tag like 'v0.1.0'", 2)
   end
   if not VALID_LOG_LEVELS[merged.core.log_level] then
     error(

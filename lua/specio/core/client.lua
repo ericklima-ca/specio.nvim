@@ -301,10 +301,37 @@ function Client:ensure_started(cb)
 
   local bin_path, bin_source, searched = lifecycle.resolve_binary(self.binary_path_override)
   if not bin_path then
+    if config.get().core.auto_install == true and not self.binary_path_override and not self._auto_install_attempted then
+      self._auto_install_attempted = true
+      self.state = "starting"
+      require("specio.core.installer").install({ skip_client_stop = true }, function(inst_err)
+        if inst_err then
+          self.state = "stopped"
+          self:_fail_all_pending({
+            code = "NOT_FOUND",
+            message = "specio-core auto-install failed: " .. tostring(inst_err.message or inst_err),
+            retryable = true,
+          })
+          return
+        end
+        local waiters = self.start_waiters
+        self.start_waiters = {}
+        self.state = "stopped"
+        if #waiters == 0 then
+          return
+        end
+        self:ensure_started(function(start_err, info)
+          for _, w in ipairs(waiters) do
+            w(start_err, info)
+          end
+        end)
+      end)
+      return
+    end
     local err = {
       code = "NOT_FOUND",
-      message = "specio-core binary not found. Build it with `cd core && cargo build --release` "
-        .. "or configure `core.path`. Searched: "
+      message = "specio-core binary not found. Run `:Specio install` to download a prebuilt binary, "
+        .. "build from source with `cd core && cargo build --release`, or configure `core.path`. Searched: "
         .. table.concat(searched, ", "),
       retryable = false,
     }

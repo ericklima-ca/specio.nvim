@@ -39,9 +39,11 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
   provides sensible defaults requiring zero mandatory setup.
 - **RPC Client & Lifecycle (`lua/specio/core/`)**:
   - `protocol.lua`: Protocol version constants, frame construction, structured error helpers.
-  - `lifecycle.lua`: Resolves `specio-core` binary (configured path, local dev build, or installed
-    data path), spawns the process with `vim.uv.spawn`, monitors stderr, performs graceful shutdown,
-    and supports automatic crash recovery.
+  - `lifecycle.lua`: Resolves `specio-core` binary (configured path, local dev build, installed
+    data path, or `PATH`) and detects host platform targets.
+  - `installer.lua`: Downloads platform binaries and `SHA256SUMS` over HTTPS (`curl --proto =https
+    --tlsv1.2`), verifies SHA-256 checksums before atomic installation into `stdpath("data")`, and
+    supports `:Specio install` / `:Specio update` (ADR-007).
   - `client.lua`: Binary-safe MessagePack-RPC multiplexing over libuv pipes using `vim.mpack`,
     pending-request correlation, timeouts, cancellation requests, and notification dispatch.
 - **Sessions & workspaces (`lua/specio/session.lua`)**: Tracks per-source state (`session_id`,
@@ -124,9 +126,9 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
 
 ## Current Implementation Status
 
-- **Implemented**: Phases 0–4 (foundation and transport; CSV/TSV and Table view; JSON, JSONL and
-  Tree view; XLSX and Workbook view; logs and Event Stream view), and source-faithful workbook
-  presentation (ADR-008, Accepted; Deliveries A–D complete and gates G1–G5 met).
+- **Implemented**: Core engine and Neovim frontend (CSV/TSV Table view, JSON/JSONL Tree view,
+  XLSX Workbook view with ADR-008 source presentation, Log Event Stream with live follow, Raw view,
+  ADR-009 persistent workspaces and switcher, and ADR-007 GitHub Release packaging with SHA-256
+  verified installer).
 - **Planned (reserved in architecture & protocol)**:
-  - Phase 5: Public in-memory `specio.inspect()` API, column profiling, terminal charts.
-  - Phase 6: Cross-platform release packaging, SHA-256 verified installer.
+  - Public in-memory `specio.inspect()` API, column profiling, terminal charts.
