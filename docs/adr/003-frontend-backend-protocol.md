@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-04
-- **Amended by**: [ADR-009](009-source-faithful-spreadsheet-presentation.md) (2026-12-09) — additive v1 `workbook.presentation` capability and `workbook.sheet_layout` method
+- **Amended by**: [ADR-008](008-source-faithful-spreadsheet-presentation.md) (2026-12-09) — additive v1 `workbook.presentation` capability and `workbook.sheet_layout` method
 
 ## Context
 
@@ -31,7 +31,7 @@ During pre-implementation verification on Neovim 0.12:
 4. Reserve `stdout` exclusively for MessagePack-RPC; route all diagnostics to `stderr`.
 5. Include `session_id`, `source_revision`, and `view_revision` in data responses so the client
    deterministically discards stale asynchronous responses.
-6. *(Amended by ADR-009)* Extend the v1 protocol additively via capability negotiation: cores
+6. *(Amended by ADR-008)* Extend the v1 protocol additively via capability negotiation: cores
    advertising `workbook.presentation` expose `workbook.sheet_layout` and optional presentation
    fields (`presentation_version`, `style_id`, `styles`, `hidden`, `has_hidden_rows`,
    `has_hidden_cols`) while remaining backwards-compatible with older frontends and cores (see

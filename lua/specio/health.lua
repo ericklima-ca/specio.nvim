@@ -84,7 +84,7 @@ function M.check()
   health.info("Supported formats: " .. (#formats > 0 and table.concat(formats, ", ") or "none"))
   health.info("Supported views: " .. (#views > 0 and table.concat(views, ", ") or "none"))
 
-  -- 6. Workbook presentation (ADR-009)
+  -- 6. Workbook presentation (ADR-008)
   local wcfg = require("specio.config").get().workbook
   if (tonumber(caps.presentation_version) or 0) >= 1 then
     health.ok(

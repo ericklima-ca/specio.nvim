@@ -43,12 +43,12 @@ pub struct Capabilities {
     pub views: Vec<String>,
     pub operations: Vec<String>,
     pub max_message_bytes: usize,
-    /// Version of the workbook source-presentation fields (ADR-009); absent in older cores.
+    /// Version of the workbook source-presentation fields (ADR-008); absent in older cores.
     #[serde(default)]
     pub presentation_version: u32,
 }
 
-/// Current workbook source-presentation version (ADR-009 §5.1).
+/// Current workbook source-presentation version (ADR-008 §5.1).
 pub const PRESENTATION_VERSION: u32 = 1;
 
 impl Capabilities {
@@ -475,7 +475,7 @@ pub struct WorkbookViewportParams {
     /// cells with a supported number format carry `formatted` text.
     #[serde(default)]
     pub locale: Option<String>,
-    /// Absolute window origin (ADR-009). When either is present the window is addressed from
+    /// Absolute window origin (ADR-008). When either is present the window is addressed from
     /// `A1` instead of from the used range, and `row_offset`/`col_offset` are ignored.
     #[serde(default)]
     pub abs_row_offset: Option<usize>,

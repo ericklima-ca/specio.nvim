@@ -43,6 +43,8 @@ jobs:
         with:
           neovim: true
           version: stable
+      - name: Generate large CSV fixture
+        run: nvim --headless -u NONE -c "lua dofile('scripts/generate_large_example.lua')" -c "qall!"
       - name: Run Lua unit & integration tests
         run: ./scripts/test_nvim.sh
       - name: Check health

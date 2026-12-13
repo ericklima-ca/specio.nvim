@@ -26,7 +26,7 @@ local DEFINITIONS = {
   SpecioSheetInactive = { link = "Comment", default = true },
   SpecioSheetHidden = { link = "NonText", default = true },
 
-  -- Spreadsheet grid chrome (ADR-009). Viewer elements only; source colors are separate.
+  -- Spreadsheet grid chrome (ADR-008). Viewer elements only; source colors are separate.
   SpecioGridLine = { link = "NonText", default = true },
   SpecioGridBorder = { link = "Normal", default = true },
   SpecioFrozenSeparator = { link = "WinSeparator", default = true },

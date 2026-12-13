@@ -2,7 +2,7 @@
 
 - **Status**: Implemented (Deliveries A–D complete). Maintainer decisions are recorded in §15.
   Architectural decisions are recorded in
-  [ADR-009](../adr/009-source-faithful-spreadsheet-presentation.md) (Accepted; gates G1–G5 met).
+  [ADR-008](../adr/008-source-faithful-spreadsheet-presentation.md) (Accepted; gates G1–G5 met).
 - **Date**: 2026-12-08
 - **Scope**: Workbook view (XLSX) presentation fidelity, a grid infrastructure shared with Table
   view, and the protocol and Rust adapter changes they need.
@@ -85,13 +85,13 @@ are interleaved with this shared logic.
 | F2 | `merge_info_at` is O(merges) per cell. A 100 × 12 page on a sheet with 12,000 merges costs 14.4 M comparisons. | Scales badly; merged geometry will need an index. |
 | F3 | Each page carries every column (up to 500). A 100-row page of a 200-column sheet is 1.5 MiB of MessagePack and takes 39–46 ms. | Payload grows with sheet width, not visible width. |
 | F4 | Loading a 1,000,020-cell sheet raises `specio-core` RSS from 4.6 MiB to 609 MiB. This includes allocator-retained transient memory from calamine's dense ranges. Loaded sheets are never evicted. | Pre-existing; constrains how much per-cell metadata can be added. |
-| F5 | ADR-006 §4 says frozen headers live in "non-scrolling fixed windows". Both views actually render headers into the single body buffer. | Documentation drift; ADR-009 corrects it. |
+| F5 | ADR-006 §4 says frozen headers live in "non-scrolling fixed windows". Both views actually render headers into the single body buffer. | Documentation drift; ADR-008 corrects it. |
 | F6 | Hidden and very-hidden worksheets are listed and selectable like visible ones. | Related source-fidelity gap (§15, Q6). *Fixed in D3:* dimmed and marked `(hidden)`, still selectable. |
 | F7 | The preliminary review's observations hold. One addition: `ui/layout.lua` is the *workspace window* layout, unrelated to grid geometry. | Naming: the new grid modules live under `ui/grid/`. |
 
 ## 3. Baseline Measurements
 
-Host: macOS (Darwin 27.2.0) on arm64 (Apple M4, 10 cores, 16 GiB), Neovim 0.12.7, release
+Host: macOS arm64 (Apple Silicon, 16 GiB RAM), Neovim >= 0.11, release
 `specio-core`. Headless editor sizes are 80×24 and 240×60. Ranges are over three runs, except where
 more samples are stated. Wall-clock open time is noisy on this host (764–2105 ms across 12
 samples), so **budgets are judged on the median of at least 5 runs**.
@@ -661,7 +661,7 @@ Source colors:
   the workspace window (`nvim_win_set_hl_ns`), so nothing is defined in the global namespace. The
   groups are keyed by visual attributes, capped at 1,024 per session, and cleared on close.
   Beyond the cap, the nearest existing group is reused, with a diagnostic.
-- **Fallback.** If the window-namespace approach fails the validation gate (ADR-009), groups are
+- **Fallback.** If the window-namespace approach fails the validation gate (ADR-008), groups are
   defined globally with a session prefix and cleared on close.
 - **Automatic colors.** A font color equal to the workbook default font color (`fonts[0]`) is
   treated as automatic and renders with `Normal`. Text on an explicit fill with automatic color
@@ -964,7 +964,7 @@ Each slice is one reviewable change with its own tests and leaves `main` working
 
 **Delivery A: grid foundation and metadata**
 
-- **A0 (this change).** Assessment, baseline benchmark (`bench_xlsx`), this design, and ADR-009
+- **A0 (this change).** Assessment, baseline benchmark (`bench_xlsx`), this design, and ADR-008
   (Proposed).
 - **A1.** Render goldens for the current Workbook and Table views.
 - **A2.** Extract `axis.lua` and `pages.lua` and migrate both views to them with no visual change.
@@ -987,7 +987,7 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   - boundary-column compositor with gridlines and vertical borders;
   - active row and column header groups.
 
-  Exit criteria: ADR-009 gates G1–G3 answered and benchmarks within budget.
+  Exit criteria: ADR-008 gates G1–G3 answered and benchmarks within budget.
 
   *Done:* `lua/specio/ui/grid/borders.lua` and `compose.lua` build each row as gutter, then
   cells separated by one boundary column each. Hidden and zero-width columns are size-0
@@ -1012,7 +1012,7 @@ Each slice is one reviewable change with its own tests and leaves `main` working
   numbers show `###` when they do not fit; adapting General precision to the column width
   waits for B3's formatter.
 - **B2.** Source colors and font attributes, the highlight namespace, contrast policy, cterm
-  mapping, and the cap. *Done:* gate G2 met by an automated test (ADR-009, gate status).
+  mapping, and the cap. *Done:* gate G2 met by an automated test (ADR-008, gate status).
   After B1 drew padding past the used range, the small sample sheet at 240×60 cost 2.8 ms per
   move; one shared gridline mark per blank run brought it to 0.56 ms (A4: 0.34 ms). Medians of
   5 interleaved runs against A4: "Merged" 1.21 → 1.48 ms, "Wide" 2.59 → 2.62 ms at 240×60.
@@ -1059,11 +1059,11 @@ Gate: render budgets.
 - **D2.** Benchmarks and memory review, including a bounded loaded-sheet cache. *Done*
   (§10.1): every budget met; loaded sheets bounded; 64-column windows.
 - **D3.** Manual verification across colorschemes and terminals. *Done* (headless sweep below
-  plus real-file & real-terminal G4 verification recorded in ADR-009).
+  plus real-file & real-terminal G4 verification recorded in ADR-008).
 - **D4.** `doc/specio.txt`, `docs/architecture.md`, `docs/protocol.md`, and the unsupported-feature
-  list. ADR-009 is moved to Accepted once its gates pass.
+  list. ADR-008 is moved to Accepted once its gates pass.
   *Done:* `:help specio-workbook` documents the presentations, conversions, overrides and the
-  unsupported list; `:checkhealth specio` reports layout support and the date locale; ADR-009 is
+  unsupported list; `:checkhealth specio` reports layout support and the date locale; ADR-008 is
   Accepted and ADR-003, ADR-004 and ADR-006 are amended.
 
 ### 13.1 D3 verification (headless)
@@ -1104,7 +1104,7 @@ Observed, left as is:
 
 Real-file and real-terminal verification (box-drawing/underline rendering, true-color contrast,
 and Excel/LibreOffice/Google Sheets compatibility) was subsequently completed for gate G4; see
-ADR-009's gate status.
+ADR-008's gate status.
 
 ## 14. Risks
 
@@ -1117,7 +1117,7 @@ ADR-009's gate status.
 | Memory is already ≈600 MiB per 1M-cell sheet (F4) | Inline `u32` ids; runs only for blank styled cells; the streaming pass drops calamine's dense ranges; D2 cache bound |
 | Excel number formats are a large surface | Explicit subset, raw fallback with an Inspector note, table-driven tests |
 | Unknown heights of unloaded rows make scrolling jumpy | Wrap hints for whole rows, source `ht` known per page, pinned overscan |
-| Window highlight namespace behaves unexpectedly with extmarks | ADR-009 gate G2; prefixed global groups as fallback |
+| Window highlight namespace behaves unexpectedly with extmarks | ADR-008 gate G2; prefixed global groups as fallback |
 | Extended underline and box-drawing support varies by terminal | Plain underline fallback; ASCII under `ui.icons = false` or `ambiwidth=double` |
 | Synthetic fixtures miss real-world quirks (implicit `ht`, `x14ac`, column ranges, shared formulas) | Real-file corpus (Q4); the generator emulates known Excel output |
 | Coupling to calamine internals (palette via `worksheet_cells_reader`) and to the `zip`/`quick-xml` versions | Pinned versions; a duplicate-version test; the probe re-runs on each calamine bump |
@@ -1139,7 +1139,7 @@ are resolved.
    hue kept. Borders and underlines lift to 3:1. The exact color is always shown in the Inspector.
 4. **Real-world fixtures: done (2026-12-09).** Verified on 25 public real-world workbooks
    (43 sheets) authored by Microsoft Excel, LibreOffice Calc and Google Sheets across dark and
-   light colorschemes plus direct terminal inspection, closing gate G4 (see ADR-009). Synthetic
+   light colorschemes plus direct terminal inspection, closing gate G4 (see ADR-008). Synthetic
    committed fixtures under `tests/fixtures/xlsx/` remain deterministic and self-contained.
 5. **Keymaps: accepted.** `=` autofits the column, `g=` autofits visible columns, `zf` / `zF`
    freeze and unfreeze, `zh` toggles hidden rows and columns, `zw` toggles wrap (§8.3).

@@ -1,4 +1,4 @@
-//! Source presentation metadata (ADR-009, Delivery A3) over the generated fixtures in
+//! Source presentation metadata (ADR-008, Delivery A3) over the generated fixtures in
 //! `tests/fixtures/xlsx/` (see `scripts/generate_presentation_fixtures.py`).
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! Worksheet presentation pass (ADR-009 §4.2).
+//! Worksheet presentation pass (ADR-008 §4.2).
 //!
 //! calamine resolves the `cellXfs` style palette but not sheet layout. This module streams one
 //! worksheet part once and collects what calamine leaves out: the sheet view (gridlines, panes),

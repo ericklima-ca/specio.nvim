@@ -1,8 +1,8 @@
--- Render goldens for the Workbook and Table views (ADR-009, Delivery A1).
+-- Render goldens for the Workbook and Table views (ADR-008, Delivery A1).
 --
 -- These pin the CURRENT rendering byte for byte (buffer text, every highlight extmark, cursor and
 -- window view) before the shared grid refactor, so later slices can prove the `semantic`
--- presentation unchanged (ADR-009 gate G5). Update deliberately, and review the diff:
+-- presentation unchanged (ADR-008 gate G5). Update deliberately, and review the diff:
 --   SPECIO_UPDATE_GOLDENS=1 ./scripts/test_nvim.sh tests/integration/test_render_goldens.lua
 
 local h = require("tests.lua.harness")
@@ -38,11 +38,21 @@ local function wait_cb(fn, timeout_ms)
   return out_res
 end
 
+local function ensure_tx50k()
+  if vim.fn.filereadable(TX50K_CSV) ~= 1 then
+    dofile("scripts/generate_large_example.lua")
+  end
+  h.assert.eq(vim.fn.filereadable(TX50K_CSV), 1, "transactions_50k.csv fixture must exist")
+end
+
 ---Open `path` at a fixed editor size with an optional config override. Workbook goldens pin
----the `semantic` presentation, which must stay byte-identical to the pre-ADR-009 view (G5).
+---the `semantic` presentation, which must stay byte-identical to the pre-ADR-008 view (G5),
+---and `ui.layout = "tab"` so `showtabline = 1` keeps the recorded window height.
 local function open(path, cols, lines, opts)
   config.reset()
-  config.setup(vim.tbl_deep_extend("force", { workbook = { presentation = "semantic" } }, opts or {}))
+  config.setup(
+    vim.tbl_deep_extend("force", { ui = { layout = "tab" }, workbook = { presentation = "semantic" } }, opts or {})
+  )
   snap.set_editor_size(cols, lines)
   return wait_cb(function(done)
     specio.open({ path = path }, done)
@@ -275,6 +285,7 @@ h.describe("Render goldens: Table view (current presentation)", function()
   end)
 
   h.it("transactions_50k.csv: jump to the last row at 120x30", function()
+    ensure_tx50k()
     with_session(TX50K_CSV, 120, 30, nil, function(sess)
       local tv = sess.views.table
       settle_table(tv)

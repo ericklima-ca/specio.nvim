@@ -1,4 +1,4 @@
-//! Source presentation metadata for workbook sheets (ADR-009).
+//! Source presentation metadata for workbook sheets (ADR-008).
 //!
 //! These types carry facts read from the workbook, in source units: column widths in Excel
 //! character units, row heights in points, colors as `#RRGGBB`. Terminal geometry is computed by

@@ -2,7 +2,7 @@ local h = require("tests.lua.harness")
 local axis = require("specio.ui.grid.axis")
 
 -- Reference implementations: the column algorithms as the Workbook and Table views carried them
--- before ADR-009 slice A2, kept verbatim (modulo naming) so the extracted module is checked
+-- before ADR-008 slice A2, kept verbatim (modulo naming) so the extracted module is checked
 -- against the behavior the render goldens pin.
 local ref = {}
 

@@ -12,7 +12,7 @@ An extensible, local-first, high-performance data exploration, inspection, and v
 - **Native Neovim UX** — pure native Lua (`vim.api`, `vim.uv`, `vim.mpack`, `vim.ui`, extmarks, highlight groups) with zero mandatory plugin dependencies (no Telescope, Plenary, Nui, or Nerd Fonts required).
 - **Colorscheme-adaptive** — all `Specio*` highlight groups link to standard Neovim groups (`default = true`) for light and dark themes.
 - **Off-main-thread engine** — a persistent Rust companion binary (`specio-core`) handles parsing, byte-offset indexing, filtering, sorting, searching, and exports asynchronously over stdio MessagePack-RPC.
-- **Ecosystem-ready** — standalone by design, built to complement sister plugins (`Nuntio.nvim` for HTTP/APIs and `Qaero.nvim` for SQL/databases) without duplicating their responsibilities.
+- **Standalone & composable** — works completely standalone while exposing a clean Lua API so other Neovim plugins (HTTP clients, database tools, log viewers) can hand off structured data without duplicating visualization.
 
 ## Supported Formats
 
@@ -44,7 +44,7 @@ An extensible, local-first, high-performance data exploration, inspection, and v
   - Seamless Table projection (`T` / `:Specio table`) for homogeneous JSON arrays of objects and byte-offset-indexed JSONL files (isolating malformed records in `_error` without hiding valid rows, and inspecting any focused JSONL record as an expandable Tree with `]r`/`[r` stepping).
 - **XLSX Workbook view & Dataset Mode**:
   - Powered by `calamine` plus a streaming XML layout reader with upfront ZIP Central Directory security validation (rejects encrypted/legacy OLE2 `.xls` files, corrupt archives, excessive entry counts, and zip-bomb decompression ratios).
-  - **Source-faithful spreadsheet presentation (ADR-009)**: renders sheets from `A1` in `source` mode (default), `compact` mode, or `semantic` mode using the workbook's own column widths, row heights, text wrapping, text overflow into blank neighbors, alignment, fonts, fills, borders, gridline visibility, frozen panes, merged regions, hidden rows/columns/sheets, and locale-aware Excel number/date formatting (`workbook.locale` or `v:lc_time`), with 4.5:1 WCAG AA contrast lifting for source font colors on terminal backgrounds and 3:1 lifting for borders.
+  - **Source-faithful spreadsheet presentation (ADR-008)**: renders sheets from `A1` in `source` mode (default), `compact` mode, or `semantic` mode using the workbook's own column widths, row heights, text wrapping, text overflow into blank neighbors, alignment, fonts, fills, borders, gridline visibility, frozen panes, merged regions, hidden rows/columns/sheets, and locale-aware Excel number/date formatting (`workbook.locale` or `v:lc_time`), with 4.5:1 WCAG AA contrast lifting for source font colors on terminal backgrounds and 3:1 lifting for borders.
   - **Reversible viewer overrides**: `:Specio freeze` / `unfreeze` (`zf`/`zF`), `autofit [all]` (`=`/`g=`), `wrap` (`zw`), `gridlines`, `hidden` (`zh`), `presentation`, and `reset-view` adjust display locally without modifying the file.
   - Lazy on-demand worksheet loading with bounded memory (at most 8 loaded sheets; inactive sheets capped at 2M cells) and 64-column viewport windows, live formula bar, Cell Inspector showing stored cached values, formulas, number formats, and source style facts, formula & value search, range selection/copy/export using stored values and absolute coordinates, and Dataset Mode (`d` / `:Specio table`) projecting any range into full filterable/sortable Table view.
 - **Log Event Stream & Live Follow**:
@@ -66,7 +66,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim) (pointing at your local clo
 
 ```lua
 {
-  dir = "/path/to/specio.nvim", -- or "OWNER/specio.nvim" once published
+  "ericklima-ca/specio.nvim",
   cmd = { "Specio" },
   opts = {},
 }
@@ -89,7 +89,8 @@ Verify your environment inside Neovim:
 | Command | Action |
 |---|---|
 | `:Specio` | Inspect the current buffer or file |
-| `:Specio open [path]` | Open a file (prompts if omitted) |
+| `:Specio open [path]` | Open a file (prompts if omitted); reuses its workspace if already open |
+| `:Specio switch [query]` | Pick an open workspace (`gw`); a unique query match jumps directly |
 | `:Specio goto [n]` | Jump to 1-based row or line `n` (prompts if omitted) |
 | `:Specio table` | Switch workspace to Table view |
 | `:Specio tree` | Switch workspace to Tree view (JSON / JSONL) |
@@ -104,8 +105,23 @@ Verify your environment inside Neovim:
 | `:Specio hidden [on\|off\|toggle]` | Reveal or re-hide hidden rows & columns (Workbook view) |
 | `:Specio presentation <source\|compact\|semantic>` | Switch workbook presentation mode |
 | `:Specio reset-view` | Clear local view overrides and restore the workbook's own layout |
-| `:Specio close` | Close active workspace (or all workspaces) |
+| `:Specio close [all]` | Close the current workspace (or all) and release its backend session |
 | `:Specio profile` / `chart` / `install` / `update` | Planned commands (report clear status explanations) |
+
+## Workspaces and Buffers
+
+Each Specio workspace is a listed Neovim buffer (`specio://inventory.csv`). Switching to
+another file keeps it alive with its view, cursor, worksheet, expanded nodes, filters, sort,
+search, selection and viewer overrides, so you can come back the way you return to any buffer:
+`<C-^>`, `:b inventory`, `:bn`, your bufferline, or Snacks / Telescope buffer pickers.
+`:Specio switch` (`gw`) lists only Specio workspaces.
+
+- Running `:Specio` on a file that is already open focuses its existing workspace (showing it in the current window if hidden, without creating a new tab).
+- Closing a window or tab does not close the workspace; its buffer stays listed.
+- `q`, `:Specio close` or `:bdelete` close the workspace and release its backend session.
+- Hidden workspaces do no rendering or fetching. A log in live follow pauses while hidden and
+  reads what was appended when you return.
+- Workspaces last for the current Neovim session; they are not restored after a restart.
 
 ## Default Keymaps (Buffer-Local)
 
@@ -132,6 +148,7 @@ Verify your environment inside Neovim:
 | `=` / `g=` | Autofit active / visible columns to loaded text |
 | `gd` | Jump to original source file & line |
 | `T` / `R` | Switch to Tree view (JSON/JSONL) / Raw view |
+| `gw` | Switch Specio workspace |
 | `r` / `?` / `q` | Refresh / contextual help / close workspace |
 
 ### Workbook View (XLSX)
@@ -198,8 +215,9 @@ require("specio").setup({
     log_level = "warn",
   },
   ui = {
-    layout = "tab", -- "tab" | "split" | "vsplit" | "float"
-    icons = true,   -- set false for pure ASCII glyphs
+    layout = "current", -- "current" | "tab" | "split" | "vsplit" | "float"
+    picker = "auto",    -- workspace switcher: "auto" | "native" | "snacks" | "telescope"
+    icons = true,       -- set false for pure ASCII glyphs
     show_help = true,
     show_status = true,
     border = "rounded",
@@ -235,6 +253,7 @@ require("specio").setup({
     unfreeze = "zF",
     toggle_hidden = "zh",
     toggle_wrap = "zw",
+    workspaces = "gw",  -- open the workspace switcher
   },
 })
 ```
@@ -248,23 +267,27 @@ specio.setup({})
 
 specio.open({
   path = "/path/to/inventory.csv",
-  view = "table", -- or "raw"
-  layout = "tab", -- optional override
+  view = "table",   -- or "raw"
+  layout = "current", -- optional override ("current" | "tab" | "split" | "vsplit" | "float")
+  reuse = true,     -- default: focus an existing workspace for this source
 })
 
+specio.switch()        -- workspace picker
+specio.workspaces()    -- open workspaces, most recently used first
+specio.current()       -- workspace in the current buffer, or nil
 specio.refresh()
-specio.close()
+specio.close()         -- or specio.close({ all = true })
 ```
 
-> The in-memory `specio.inspect({ format = "json" | "table", ... })` API for Nuntio/Qaero integration is scheduled for Phase 5.
+> The in-memory `specio.inspect({ format = "json" | "table", ... })` API for third-party plugin integration is scheduled for Phase 5.
 
 ## Architecture Overview
 
-See [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md), and Architecture Decision Records in [docs/adr/](docs/adr/).
+See [docs/architecture.md](docs/architecture.md), [docs/protocol.md](docs/protocol.md), and Architecture Decision Records in [docs/adr/](docs/adr/) — workspace lifecycle in [ADR-009](docs/adr/009-persistent-workspaces.md).
 
 ## Measured Performance (Phase 1)
 
-Measured locally via `./scripts/bench_csv.sh` using the release `specio-core` binary on **Apple M4 MacBook Air (16 GB RAM, macOS arm64)** with **Neovim 0.12.7**:
+Measured locally via `./scripts/bench_csv.sh` using a release `specio-core` binary on Apple Silicon (macOS arm64, 16 GB RAM, local NVMe SSD):
 
 | Scenario | Measured |
 |---|---|
@@ -293,7 +316,7 @@ Measured locally via `./scripts/bench_csv.sh` using the release `specio-core` bi
 - **Phase 0 (Done)**: Repo setup, ADRs, MessagePack-RPC v1 protocol, Rust core, async Lua client, lifecycle, health check.
 - **Phase 1 (Done)**: CSV/TSV byte-offset adapter, virtualized Table view, Raw view, Cell Inspector, filter/sort/search/export, source jump.
 - **Phase 2 (Done)**: RFC 8259 JSON parser, Hierarchical Tree view, lazy children & recursive expand, structural search with auto-expand, JSON Pointer/JSONPath, JSON array-of-objects Table projection, byte-offset JSONL with malformed record isolation and per-record Tree inspection.
-- **Phase 3 (Done)**: XLSX workbook adapter (`calamine` + streaming XML layout reader), archive security guards, source-faithful spreadsheet presentation (ADR-009: styles, borders, widths, heights, wrapping, frozen panes, merges, hidden dimensions, locale-aware number/date formatting, viewer overrides), lazy bounded multi-sheet navigation (`]s`/`[s`/`w`), live formula bar & cached-value inspector, range export, and Dataset Mode Table projection.
+- **Phase 3 (Done)**: XLSX workbook adapter (`calamine` + streaming XML layout reader), archive security guards, source-faithful spreadsheet presentation (ADR-008: styles, borders, widths, heights, wrapping, frozen panes, merges, hidden dimensions, locale-aware number/date formatting, viewer overrides), lazy bounded multi-sheet navigation (`]s`/`[s`/`w`), live formula bar & cached-value inspector, range export, and Dataset Mode Table projection.
 - **Phase 4 (Done)**: Log event stream adapter (`.log` + `.jsonl` Event Stream view), multi-format parser, multiline stack-trace grouping, severity/text/regex filtering, live tailing with partial-line deferral and rotation/truncation reload, and Event Inspector.
 - **Phase 5 (Next)**: Public `specio.inspect()` in-memory API, column profiling, terminal-native charts.
 - **Phase 6**: Cross-platform GitHub Release binaries with SHA-256 verification and `:Specio install`/`update`.

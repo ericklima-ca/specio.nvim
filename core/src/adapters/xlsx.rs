@@ -21,7 +21,7 @@ use crate::sources::{DataSource, SourceReader};
 
 pub const MAX_POPULATED_CELLS_PER_SHEET: usize = 2_000_000;
 
-/// calamine's theme-color resolution reads this part only (ADR-009 §4.2).
+/// calamine's theme-color resolution reads this part only (ADR-008 §4.2).
 const CALAMINE_THEME_PART: &str = "xl/theme/theme1.xml";
 
 type Package = Option<(ZipArchive<SourceReader>, PackageParts)>;
@@ -476,7 +476,7 @@ fn format_excel_float(f: f64) -> String {
     }
 }
 
-/// Parity check between the one-pass and two-pass readers (ADR-009 §4.3). Exposed for tests.
+/// Parity check between the one-pass and two-pass readers (ADR-008 §4.3). Exposed for tests.
 #[doc(hidden)]
 pub fn reader_parity_report(source: &DataSource, sheet_name: &str) -> Result<Vec<String>> {
     let cancel = CancelToken::new();

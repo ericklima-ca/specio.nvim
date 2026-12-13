@@ -1,4 +1,4 @@
----Pure one-dimensional grid geometry shared by the Workbook and Table views (ADR-009, design §6).
+---Pure one-dimensional grid geometry shared by the Workbook and Table views (ADR-008, design §6).
 ---
 ---An axis is a run of `count` tracks (rows or columns) indexed from 0. Track `i` is `size(i)`
 ---terminal cells wide, consecutive tracks are `gap` cells apart, and `avail` cells are on

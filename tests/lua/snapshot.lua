@@ -2,7 +2,7 @@
 --
 -- A snapshot is the exact buffer text plus a normalized list of every extmark highlight in the
 -- view's namespace, the cursor position and the window view. Goldens pin today's rendering so
--- refactors (ADR-009, Delivery A) can prove that output is unchanged byte for byte.
+-- refactors (ADR-008, Delivery A) can prove that output is unchanged byte for byte.
 --
 -- Goldens live in `tests/goldens/<name>.golden`. To create or update them deliberately:
 --   SPECIO_UPDATE_GOLDENS=1 ./scripts/test_nvim.sh tests/integration/test_render_goldens.lua

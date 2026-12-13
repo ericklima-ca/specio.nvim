@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic XLSX presentation fixtures for ADR-009 (stdlib only).
+"""Generate deterministic XLSX presentation fixtures for ADR-008 (stdlib only).
 
 Writes, under tests/fixtures/xlsx/:
 

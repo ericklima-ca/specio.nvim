@@ -77,7 +77,7 @@
     }
     ```
 - `workbook.presentation` in `operations` is a capability marker, not a method: together with
-  `presentation_version >= 1` it says the core serves source workbook presentation (ADR-009). A
+  `presentation_version >= 1` it says the core serves source workbook presentation (ADR-008). A
   client must not send the absolute-window parameters or `workbook.sheet_layout` to a core
   without it; Specio.nvim then shows the `semantic` presentation.
 - If the requested `protocol_version` is outside `[min_supported_version, max_supported_version]`,
@@ -243,7 +243,7 @@ coordinates are returned by `table.inspect_cell`.
 - `workbook.viewport`: Params `{ "session_id", "row_offset", "row_limit", "col_offset", "col_limit", "max_cell_chars" }`.
   Returns virtualized rows/columns carrying true original Excel coordinates (`abs_row`, `excel_row`,
   `abs_col`, `letters`, `cell_ref`), cached `ViewportCell`, and formula preview metadata.
-  - Absolute windows (ADR-009, when `capabilities.presentation_version >= 1`): pass `abs_row_offset` and `abs_col_offset` to address the sheet from `A1`. The legacy offsets are then ignored. An optional `locale` (`"pt_BR.UTF-8"`, `"de-DE"`; at most 64 bytes) turns on number formatting.
+  - Absolute windows (ADR-008, when `capabilities.presentation_version >= 1`): pass `abs_row_offset` and `abs_col_offset` to address the sheet from `A1`. The legacy offsets are then ignored. An optional `locale` (`"pt_BR.UTF-8"`, `"de-DE"`; at most 64 bytes) turns on number formatting.
   - Results of absolute windows add `abs_row_offset`, `abs_col_offset`, `extent_rows`, `extent_cols`, `styles` (only the styles this page references, by id) and `merges`.
   - Rows add `height_pt?`, `custom_height?` and `hidden?`.
   - Cells add `style_id?`, `formatted?` (the value in its number format, display only) and `formatted_color?` (`#RRGGBB` from a `[Color]` section), plus `text?` (newlines kept) for wrap-enabled text cells.

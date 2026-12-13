@@ -44,13 +44,20 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
     and supports automatic crash recovery.
   - `client.lua`: Binary-safe MessagePack-RPC multiplexing over libuv pipes using `vim.mpack`,
     pending-request correlation, timeouts, cancellation requests, and notification dispatch.
-- **Sessions (`lua/specio/session.lua`)**: Tracks per-source state (`session_id`, `source_revision`,
-  `view_revision`, active view, cursor, column visibility/order/widths, filters, sorts, search,
-  file-change staleness).
+- **Sessions & workspaces (`lua/specio/session.lua`)**: Tracks per-source state (`session_id`,
+  `source_revision`, `view_revision`, active view, cursor, column visibility/order/widths,
+  filters, sorts, search, file-change staleness). Each workspace is a listed, persistent Neovim
+  buffer that no window owns. It is reused when its source is opened again, survives window
+  and tab closes, pauses rendering and live follow while hidden, and releases its backend
+  session only when closed explicitly (`q`, `:Specio close`, `:bdelete`). See
+  [ADR-009](adr/009-persistent-workspaces.md).
 - **UI Primitives (`lua/specio/ui/`)**:
   - `highlights.lua`: Colorscheme-adaptive `Specio*` highlight groups linked to native Neovim groups.
-  - `layout.lua`: Dedicated tab (default), horizontal/vertical split, or floating workspace layout
-    with header, body, footer, and adaptive inspector panel.
+  - `layout.lua`: Places workspace buffers in the current window (default), a new tab, a
+    split or a float. Applies Specio window options buffer-locally, saves and restores the
+    per-window highlight namespace, and closes workspaces without closing the user's windows.
+  - `switcher.lua`: The `:Specio switch` workspace picker (`vim.ui.select`, or Snacks /
+    Telescope when installed) showing filename, a path only when names collide, format and view.
   - `inspector.lua`: Full-value inspection with multiline handling, metadata, copy, and source jump.
   - `help.lua`: Context-sensitive floating keymap help.
   - `picker.lua`: Native `vim.ui.select` / `vim.ui.input` interactive flows for filters, sorts,
@@ -61,10 +68,10 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
     and semantic type highlighting.
   - `raw.lua`: Read-only raw source viewer using paged backend reads so large files never freeze
     Neovim.
-  - `workbook.lua`: Workbook view in three presentations (ADR-009): `source` draws the sheet from
+  - `workbook.lua`: Workbook view in three presentations (ADR-008): `source` draws the sheet from
     A1 with its own widths, row heights, wrapping, styles, borders, gridline setting, frozen
     panes, merged regions and hidden rows and columns; `compact` keeps the source styles with
-    one line per row; `semantic` is the pre-ADR-009 type-colored view. Viewer overrides (freeze,
+    one line per row; `semantic` is the pre-ADR-008 type-colored view. Viewer overrides (freeze,
     autofit, wrap, gridlines, reveal hidden, presentation) never touch the file.
 - **Grid (`lua/specio/ui/grid/`)**, shared by the Workbook and Table views (design §6):
   - `axis.lua`: pure one-dimensional geometry: which tracks fit, keeping the cursor visible,
@@ -119,7 +126,7 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
 
 - **Implemented**: Phases 0–4 (foundation and transport; CSV/TSV and Table view; JSON, JSONL and
   Tree view; XLSX and Workbook view; logs and Event Stream view), and source-faithful workbook
-  presentation (ADR-009, Accepted; Deliveries A–D complete and gates G1–G5 met).
+  presentation (ADR-008, Accepted; Deliveries A–D complete and gates G1–G5 met).
 - **Planned (reserved in architecture & protocol)**:
   - Phase 5: Public in-memory `specio.inspect()` API, column profiling, terminal charts.
   - Phase 6: Cross-platform release packaging, SHA-256 verified installer.

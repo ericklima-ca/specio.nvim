@@ -1,4 +1,4 @@
----Row composition for the spreadsheet grid (ADR-009, design §6–§7).
+---Row composition for the spreadsheet grid (ADR-008, design §6–§7).
 ---
 ---Turns one logical row (visible columns, cell views, styles) into buffer text and highlight
 ---marks, with one boundary column between neighbours. The compositor never decides layout: the

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-04
-- **Amended by**: [ADR-009](009-source-faithful-spreadsheet-presentation.md) (2026-12-09) — workbook source presentation metadata alongside stored values
+- **Amended by**: [ADR-008](008-source-faithful-spreadsheet-presentation.md) (2026-12-09) — workbook source presentation metadata alongside stored values
 
 ## Context
 
@@ -21,7 +21,7 @@ or tree hierarchy.
    empty strings, nulls, missing fields, numeric zero, and boolean false are never conflated.
 4. Support projections between models where meaningful (e.g., homogeneous JSON arrays or XLSX cell
    ranges projected into a read-only Tabular view).
-5. *(Amended by ADR-009)* Attach source presentation metadata to the `Workbook` model (a
+5. *(Amended by ADR-008)* Attach source presentation metadata to the `Workbook` model (a
    workbook-wide deduplicated style registry referenced by `u32` ids, plus per-sheet column
    widths, row heights, hidden runs, frozen panes, merged regions, and gridline visibility) in
    source units, strictly separate from stored cell values so display formatting never alters copy,

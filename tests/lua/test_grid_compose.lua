@@ -1,4 +1,4 @@
--- Pure tests for the spreadsheet grid compositor and border resolution (ADR-009).
+-- Pure tests for the spreadsheet grid compositor and border resolution (ADR-008).
 local h = require("tests.lua.harness")
 local borders = require("specio.ui.grid.borders")
 local compose = require("specio.ui.grid.compose")

@@ -1,4 +1,4 @@
--- Table view grid options (ADR-009 Delivery D): frozen columns, vertical gridlines, wrapping
+-- Table view grid options (ADR-008 Delivery D): frozen columns, vertical gridlines, wrapping
 -- and bounded autofit. Defaults are covered by the render goldens, which must not change.
 local h = require("tests.lua.harness")
 local config = require("specio.config")

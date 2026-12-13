@@ -1,4 +1,4 @@
--- Workbook view in source layouts (ADR-009): the sheet addressed from A1 with source widths,
+-- Workbook view in source layouts (ADR-008): the sheet addressed from A1 with source widths,
 -- gridline flag, hidden columns and the author's scroll position, over the generated fixture
 -- tests/fixtures/xlsx/presentation.xlsx (scripts/generate_presentation_fixtures.py).
 

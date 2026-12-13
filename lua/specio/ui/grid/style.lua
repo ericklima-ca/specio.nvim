@@ -1,4 +1,4 @@
--- Source cell styles as highlight groups (ADR-009, design §7.8).
+-- Source cell styles as highlight groups (ADR-008, design §7.8).
 --
 -- Groups are generated from a workbook's `PresentationStyle` and live in a Specio-owned
 -- highlight namespace that is bound to the windows showing a workbook

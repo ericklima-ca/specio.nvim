@@ -362,7 +362,7 @@ pub struct WorksheetData {
     pub col_widths: HashMap<usize, usize>,
     pub merged_regions: Vec<MergedRegion>,
     pub formula_count: usize,
-    /// Source presentation (ADR-009): sheet layout, explicit cell styles and the merge index.
+    /// Source presentation (ADR-008): sheet layout, explicit cell styles and the merge index.
     pub layout: SheetLayout,
     pub style_runs: StyleRuns,
     pub merge_index: MergeIndex,
@@ -533,7 +533,7 @@ impl WorksheetData {
     }
 
     /// Build a viewport over absolute coordinates, from `A1` to [`Self::sheet_extent`].
-    /// Source presentation (ADR-009) addresses the sheet this way: rows and columns before the
+    /// Source presentation (ADR-008) addresses the sheet this way: rows and columns before the
     /// used range, styled blank cells and frozen bands are all reachable.
     ///
     /// With `locale`, cells with a supported number format also carry `formatted` text.
@@ -1057,7 +1057,7 @@ pub struct WorkbookDocument {
     /// Loaded sheet indices, least recently selected first.
     pub sheet_lru: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
-    /// Workbook style registry shared by every loaded sheet (ADR-009).
+    /// Workbook style registry shared by every loaded sheet (ADR-008).
     pub styles: Arc<StyleRegistry>,
     /// Tab visibility per sheet, in workbook order.
     pub sheet_visibility: Vec<SheetVisibility>,

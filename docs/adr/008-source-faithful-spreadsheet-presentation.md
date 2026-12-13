@@ -1,4 +1,4 @@
-# ADR-009: Source-Faithful Spreadsheet Presentation and a Shared Grid Renderer
+# ADR-008: Source-Faithful Spreadsheet Presentation and a Shared Grid Renderer
 
 - **Status**: Accepted (2026-12-09). All gates G1–G5 are met.
 - **Date**: 2026-12-08

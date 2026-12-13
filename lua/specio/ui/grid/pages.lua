@@ -1,4 +1,4 @@
----Two-dimensional page cache for virtualized grids (ADR-009, design §6).
+---Two-dimensional page cache for virtualized grids (ADR-008, design §6).
 ---
 ---Rows are cached in pages of `page_size` rows. specio-core returns at most `window` columns
 ---per request, so each page is filled one column window at a time and its rows hold cells at

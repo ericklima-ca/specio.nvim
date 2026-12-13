@@ -1,4 +1,4 @@
-//! A subset of Excel number formats for display (ADR-009, design §13 B3).
+//! A subset of Excel number formats for display (ADR-008, design §13 B3).
 //!
 //! `format_cell` renders a stored value with its cell's number format, the way a spreadsheet
 //! shows it. The result is display-only: copy, export, search and inspection keep using the

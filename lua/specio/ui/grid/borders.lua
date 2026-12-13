@@ -1,4 +1,4 @@
----Pure border and gridline resolution for the spreadsheet grid (ADR-009, design §7.2).
+---Pure border and gridline resolution for the spreadsheet grid (ADR-008, design §7.2).
 ---
 ---Each column boundary is one terminal column. It shows exactly one thing, by priority:
 ---viewer chrome, an explicit source border, overflowing text (decided by the compositor),

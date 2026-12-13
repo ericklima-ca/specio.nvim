@@ -1,4 +1,4 @@
--- Word wrapping by display width for wrap-enabled cells (ADR-009, design §7.4).
+-- Word wrapping by display width for wrap-enabled cells (ADR-008, design §7.4).
 --
 -- Explicit newlines start new lines. Words are kept whole when they fit; a word wider than
 -- the line is split by characters, which is also how text without spaces (CJK) wraps.
