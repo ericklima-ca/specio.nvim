@@ -10,7 +10,8 @@ M.defaults = {
   },
 
   ui = {
-    layout = "tab", -- "tab" | "split" | "vsplit" | "float"
+    layout = "current", -- "current" | "tab" | "split" | "vsplit" | "float"
+    picker = "auto", -- "auto" | "native" | "snacks" | "telescope"
     icons = true,
     show_help = true,
     show_status = true,
@@ -41,9 +42,9 @@ M.defaults = {
   workbook = {
     initial_view = "spreadsheet",
     show_formula_bar = true,
-    -- "source": the workbook's own widths, styles, borders, panes (ADR-009);
+    -- "source": the workbook's own widths, styles, borders, panes (ADR-008);
     -- "compact": source styles with content-fit widths and one line per row;
-    -- "semantic": type-colored cells with content-fit widths (the pre-ADR-009 look).
+    -- "semantic": type-colored cells with content-fit widths (the pre-ADR-008 look).
     presentation = "source",
     -- Month and day names for date formats, e.g. "pt_BR"; nil follows `v:lc_time`.
     locale = nil,
@@ -90,11 +91,13 @@ M.defaults = {
     toggle_wrap = "zw",
     clear_filters = "F",
     clear_sort = "S",
+    workspaces = "gw",
   },
 }
 
 local VALID_LOG_LEVELS = { trace = true, debug = true, info = true, warn = true, error = true }
-local VALID_LAYOUTS = { tab = true, split = true, vsplit = true, float = true }
+local VALID_LAYOUTS = { tab = true, current = true, split = true, vsplit = true, float = true }
+local VALID_PICKERS = { auto = true, native = true, snacks = true, telescope = true }
 local VALID_WORKBOOK_VIEWS = { spreadsheet = true, dataset = true }
 local VALID_PRESENTATIONS = { source = true, compact = true, semantic = true }
 
@@ -128,7 +131,10 @@ function M.validate_and_merge(opts)
 
   -- UI validation
   if not VALID_LAYOUTS[merged.ui.layout] then
-    error("specio.setup: ui.layout must be one of tab, split, vsplit, float", 2)
+    error("specio.setup: ui.layout must be one of tab, current, split, vsplit, float", 2)
+  end
+  if not VALID_PICKERS[merged.ui.picker] then
+    error("specio.setup: ui.picker must be one of auto, native, snacks, telescope", 2)
   end
   if type(merged.ui.icons) ~= "boolean" then
     error("specio.setup: ui.icons must be a boolean", 2)

@@ -11,11 +11,34 @@ function M.setup(opts)
   return config.setup(opts)
 end
 
----Open a file or buffer in a Specio exploration workspace.
----@param opts table|nil { path?: string, bufnr?: integer, format?: string, view?: string, layout?: string, delimiter?: string, has_header?: boolean }
+---Open a file or buffer in a Specio exploration workspace (reusing an existing workspace by default).
+---@param opts table|nil { path?: string, bufnr?: integer, format?: string, view?: string, layout?: string, delimiter?: string, has_header?: boolean, reuse?: boolean }
 ---@param cb fun(err: table|nil, sess: table|nil)|nil
 function M.open(opts, cb)
   session.open(opts or {}, cb)
+end
+
+---Open the Specio workspace switcher.
+---@param opts table|nil { query?: string, picker?: string, layout?: string }
+function M.switch(opts)
+  require("specio.ui.switcher").open(opts)
+end
+
+---Focus an existing Specio workspace (revealing its buffer if currently hidden).
+---@param sess table
+---@param opts table|nil { layout?: string, prefer_current?: boolean, force_layout?: boolean }
+---@return boolean
+function M.focus(sess, opts)
+  if sess and sess.focus then
+    return sess:focus(opts)
+  end
+  return false
+end
+
+---Return the Specio workspace associated with the current buffer, or nil.
+---@return table|nil
+function M.current()
+  return session.current()
 end
 
 ---Refresh the currently focused Specio session (or a specific session).
@@ -42,9 +65,15 @@ function M.close(opts)
   end
 end
 
----Return all active Specio sessions.
+---Return all active Specio sessions ordered by most recently accessed.
 ---@return table[]
 function M.sessions()
+  return session.list()
+end
+
+---Return all active Specio workspaces (alias for `sessions()`).
+---@return table[]
+function M.workspaces()
   return session.list()
 end
 

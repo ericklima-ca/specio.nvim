@@ -1,9 +1,12 @@
 local session_mod = require("specio.session")
+local switcher = require("specio.ui.switcher")
 
 local M = {}
 
 local SUBCOMMANDS = {
   "open",
+  "switch",
+  "workspaces",
   "goto",
   "table",
   "tree",
@@ -28,6 +31,7 @@ local SUBCOMMANDS = {
 }
 
 local ARGS = {
+  close = { "all" },
   autofit = { "all" },
   wrap = { "toggle", "on", "off" },
   gridlines = { "toggle", "on", "off" },
@@ -44,6 +48,18 @@ function M.complete(arg_lead, cmd_line)
   end
   if parts[2] == "open" then
     return vim.fn.getcompletion(arg_lead, "file")
+  end
+  if parts[2] == "switch" or parts[2] == "workspaces" or parts[2] == "list" then
+    local names = {}
+    local seen = {}
+    for _, s in ipairs(session_mod.list()) do
+      local n = s.name or ""
+      if n ~= "" and not seen[n] and vim.startswith(n:lower(), arg_lead:lower()) then
+        seen[n] = true
+        table.insert(names, n)
+      end
+    end
+    return names
   end
   local choices = ARGS[parts[2]]
   if choices then
@@ -169,6 +185,12 @@ function M.execute(cmd_opts)
     return
   end
 
+  if sub == "switch" or sub == "workspaces" or sub == "list" then
+    local query = #args >= 2 and table.concat(args, " ", 2) or nil
+    switcher.open({ query = query })
+    return
+  end
+
   if sub == "goto" then
     local sess = session_mod.current()
     if not sess then
@@ -226,6 +248,15 @@ function M.execute(cmd_opts)
   end
 
   if sub == "close" then
+    if args[2] == "all" then
+      local all = session_mod.list()
+      if #all == 0 then
+        vim.notify("Specio: no active workspaces to close", vim.log.levels.INFO)
+      else
+        session_mod.close_all()
+      end
+      return
+    end
     local sess = session_mod.current()
     if sess then
       sess:close()
@@ -273,7 +304,7 @@ function M.execute(cmd_opts)
 
   vim.notify(
     string.format(
-      "Specio: unknown subcommand '%s'. Try :Specio, :Specio open <path>, :Specio table, :Specio raw, :Specio refresh, :Specio close.",
+      "Specio: unknown subcommand '%s'. Try :Specio, :Specio open <path>, :Specio switch, :Specio table, :Specio raw, :Specio refresh, :Specio close.",
       sub
     ),
     vim.log.levels.WARN

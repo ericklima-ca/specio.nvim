@@ -14,6 +14,25 @@ local function copy_to_registers(value, label)
   vim.notify(string.format("Specio: copied %s (%d bytes)", label, #value), vim.log.levels.INFO)
 end
 
+---@param win integer|nil
+---@return boolean
+local function is_floating_win(win)
+  if not win or not vim.api.nvim_win_is_valid(win) then
+    return false
+  end
+  local ok, wcfg = pcall(vim.api.nvim_win_get_config, win)
+  return ok and type(wcfg) == "table" and wcfg.relative ~= nil and wcfg.relative ~= ""
+end
+
+---@param session table
+---@return integer|nil
+local function resolve_parent_win(session)
+  if session and session.active_window then
+    return session:active_window()
+  end
+  return session and session.workspace and session.workspace.win or nil
+end
+
 ---@param session table
 ---@param data table TableInspectCellResult from backend
 function M.open(session, data)
@@ -21,13 +40,15 @@ function M.open(session, data)
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
-  local ws = session.workspace
-  local parent_win = ws and ws.win
+  local parent_win = resolve_parent_win(session)
   local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
       and vim.api.nvim_win_get_width(parent_win)
     or vim.o.columns
 
-  local use_split = ws and ws.layout ~= "float" and parent_w >= 100
+  local use_split = parent_win ~= nil
+    and vim.api.nvim_win_is_valid(parent_win)
+    and not is_floating_win(parent_win)
+    and parent_w >= 100
   local panel_width = use_split and math.min(50, math.max(36, math.floor(parent_w * 0.34)))
     or math.min(76, math.max(36, vim.o.columns - 8))
 
@@ -166,7 +187,7 @@ function M.open(session, data)
   vim.wo[win].signcolumn = "no"
   vim.wo[win].cursorline = false
 
-  session.inspector = { buf = buf, win = win, data = data }
+  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = data }
 
   local function close_self()
     M.close(session)
@@ -192,13 +213,15 @@ function M.open_node(session, inspection)
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
-  local ws = session.workspace
-  local parent_win = ws and ws.win
+  local parent_win = resolve_parent_win(session)
   local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
       and vim.api.nvim_win_get_width(parent_win)
     or vim.o.columns
 
-  local use_split = ws and ws.layout ~= "float" and parent_w >= 100
+  local use_split = parent_win ~= nil
+    and vim.api.nvim_win_is_valid(parent_win)
+    and not is_floating_win(parent_win)
+    and parent_w >= 100
   local panel_width = use_split and math.min(54, math.max(38, math.floor(parent_w * 0.36)))
     or math.min(80, math.max(40, vim.o.columns - 8))
 
@@ -329,7 +352,7 @@ function M.open_node(session, inspection)
   vim.wo[win].signcolumn = "no"
   vim.wo[win].cursorline = false
 
-  session.inspector = { buf = buf, win = win, data = inspection }
+  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
 
   local function close_self()
     M.close(session)
@@ -364,13 +387,15 @@ function M.open_workbook_cell(session, inspection)
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
-  local ws = session.workspace
-  local parent_win = ws and ws.win
+  local parent_win = resolve_parent_win(session)
   local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
       and vim.api.nvim_win_get_width(parent_win)
     or vim.o.columns
 
-  local use_split = ws and ws.layout ~= "float" and parent_w >= 100
+  local use_split = parent_win ~= nil
+    and vim.api.nvim_win_is_valid(parent_win)
+    and not is_floating_win(parent_win)
+    and parent_w >= 100
   local panel_width = use_split and math.min(54, math.max(38, math.floor(parent_w * 0.36)))
     or math.min(80, math.max(40, vim.o.columns - 8))
 
@@ -512,7 +537,7 @@ function M.open_workbook_cell(session, inspection)
   vim.wo[win].signcolumn = "no"
   vim.wo[win].cursorline = false
 
-  session.inspector = { buf = buf, win = win, data = inspection }
+  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
 
   local function close_self()
     M.close(session)
@@ -539,13 +564,15 @@ function M.open_event(session, inspection)
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
-  local ws = session.workspace
-  local parent_win = ws and ws.win
+  local parent_win = resolve_parent_win(session)
   local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
       and vim.api.nvim_win_get_width(parent_win)
     or vim.o.columns
 
-  local use_split = ws and ws.layout ~= "float" and parent_w >= 100
+  local use_split = parent_win ~= nil
+    and vim.api.nvim_win_is_valid(parent_win)
+    and not is_floating_win(parent_win)
+    and parent_w >= 100
   local panel_width = use_split and math.min(58, math.max(40, math.floor(parent_w * 0.40)))
     or math.min(84, math.max(40, vim.o.columns - 8))
 
@@ -690,7 +717,7 @@ function M.open_event(session, inspection)
   vim.wo[win].signcolumn = "no"
   vim.wo[win].cursorline = false
 
-  session.inspector = { buf = buf, win = win, data = inspection }
+  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
 
   local function close_self()
     M.close(session)
@@ -709,7 +736,9 @@ function M.open_event(session, inspection)
 end
 
 ---@param session table
-function M.close(session)
+---@param opts table|nil { restore_focus?: boolean }
+function M.close(session, opts)
+  opts = opts or {}
   if not session or not session.inspector then
     return
   end
@@ -721,8 +750,11 @@ function M.close(session)
   if insp.buf and vim.api.nvim_buf_is_valid(insp.buf) then
     pcall(vim.api.nvim_buf_delete, insp.buf, { force = true })
   end
-  if session.workspace and session.workspace.win and vim.api.nvim_win_is_valid(session.workspace.win) then
-    pcall(vim.api.nvim_set_current_win, session.workspace.win)
+  if opts.restore_focus ~= false and not session.closed then
+    local target = resolve_parent_win(session)
+    if target and vim.api.nvim_win_is_valid(target) then
+      pcall(vim.api.nvim_set_current_win, target)
+    end
   end
 end
 

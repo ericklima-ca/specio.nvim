@@ -12,6 +12,7 @@ CONTENTS                                                     *specio-contents*
     7. Health Check ....................................... |specio-health|
     8. Highlight Groups ................................... |specio-highlights|
     9. Workbook Presentation .............................. |specio-workbook|
+   10. Workspaces ......................................... |specio-workspaces|
 
 ==============================================================================
 1. INTRODUCTION                                                 *specio-intro*
@@ -60,7 +61,11 @@ Currently implemented formats (Phases 0–4 — all MVP formats & views):
 
                                                                      *:Specio*
 :Specio                     Inspect the current buffer or file.
-:Specio open [path]         Open a file (prompts if path is omitted).
+:Specio open [path]         Open a file (prompts if path is omitted). An
+                            already open source focuses its workspace.
+                                                              *:Specio-switch*
+:Specio switch [query]      Pick an open workspace (|specio-workspaces|).
+                            A query matching one workspace jumps to it.
 :Specio goto [n|ref]        Jump to row/line `n` or Excel cell (e.g. `D5`).
 :Specio table               Switch the active workspace to Table view.
 :Specio tree                Switch the active workspace to Tree view.
@@ -68,7 +73,8 @@ Currently implemented formats (Phases 0–4 — all MVP formats & views):
 :Specio events              Switch the active workspace to Event Stream view.
 :Specio raw                 Switch the active workspace to Raw view.
 :Specio refresh             Re-read the active source from disk.
-:Specio close               Close the active workspace (or all workspaces).
+:Specio close [all]         Close the current workspace (or all) and
+                            release its backend session.
 
 Workbook view only (viewer overrides; the workbook file is never changed,
 and |:Specio-reset-view| undoes them all):
@@ -134,6 +140,7 @@ Table View:
   `gd`                      Jump to original source file and line
   `R`                       Switch to Raw view
   `r`                       Refresh source from disk
+  `gw`                      Switch Specio workspace
   `?`                       Contextual help popup
   `q`                       Close workspace
 
@@ -159,6 +166,7 @@ Workbook View:
   `zf` / `zF`               Freeze before the cursor / unfreeze
   `zh`                      Show or hide hidden rows and columns
   `zw`                      Toggle wrapping
+  `gw`                      Switch Specio workspace
   `r`, `q`, `?`             Refresh, close, help
 
 Copying, searching, exporting and inspecting use the cells' values, never
@@ -179,7 +187,8 @@ override defaults:
        log_level = "warn",
      },
      ui = {
-       layout = "tab",      -- "tab" | "split" | "vsplit" | "float"
+       layout = "current",  -- "current" | "tab" | "split" | "vsplit" | "float"
+       picker = "auto",     -- "auto" | "native" | "snacks" | "telescope"
        icons = true,
        show_help = true,
        show_status = true,
@@ -209,6 +218,7 @@ override defaults:
        autofit = "=", autofit_all = "g=",
        freeze = "zf", unfreeze = "zF",
        toggle_hidden = "zh", toggle_wrap = "zw",
+       workspaces = "gw",
      },
    })
 <
@@ -226,7 +236,20 @@ invents one; its gridlines, frozen columns and wrapping are viewer options.
 `require("specio").open(opts, cb)`
   Open a file or buffer asynchronously in a Specio workspace.
   `opts` supports: `path`, `bufnr`, `format`, `view`, `layout`, `delimiter`,
-  `has_header`.
+  `has_header`, `reuse` (default true: focus an existing workspace for the
+  same source and options; false always opens a new one).
+
+                                                              *specio.switch()*
+`require("specio").switch(opts)`
+  Open the workspace switcher. `opts`: `query`, `picker`, `layout`.
+
+                                                             *specio.current()*
+`require("specio").current()`
+  Return the workspace shown in the current buffer, or nil.
+
+                                                          *specio.workspaces()*
+`require("specio").workspaces()`
+  Return open workspaces, most recently used first (same as `sessions()`).
 
                                                              *specio.refresh()*
 `require("specio").refresh(session, cb)`
@@ -389,5 +412,34 @@ Worksheets load when first selected. `specio-core` keeps the active sheet,
 at most 8 sheets in all, and inactive sheets holding at most 2,000,000 cells
 together; the least recently selected go first and load again when selected
 (about 0.7 s per million cells).
+
+==============================================================================
+10. WORKSPACES                                             *specio-workspaces*
+
+Each workspace is a listed Neovim buffer named `specio://<file>` (with a
+path added when two files share a name). Leaving it with |:edit|, |:bnext|,
+|CTRL-^|, a bufferline or a buffer picker keeps it alive with its view,
+cursor, worksheet, expanded nodes, filters, sort, search, selection and
+viewer overrides. Return to it the same way, or with |:Specio-switch| / `gw`.
+
+- `:Specio` on a source that is already open focuses its workspace instead
+  of opening a duplicate. Reopening a hidden workspace shows it in the
+  current window unless an explicit `layout` override is given.
+- Closing a window or tab never closes a workspace. One workspace may show
+  in several windows at once.
+- `q`, `:Specio close`, |:bdelete| and |:bwipeout| close the workspace and
+  release its backend session. `q` keeps your window open unless Specio
+  created it.
+- Specio's window options are local to its buffer: the window gets its own
+  options back when it shows another buffer.
+- Hidden workspaces neither render nor fetch. A log in live follow pauses
+  while hidden and reads the lines appended meanwhile when shown again; a
+  pause you made yourself stays.
+- If `specio-core` exits, workspaces say so; `r` reconnects in place.
+- Workspaces last for the current Neovim session only.
+
+The switcher shows filename, path (only when names collide), format, view
+and whether the workspace is hidden or stale. `ui.picker = "auto"` uses
+Snacks or Telescope when installed and |vim.ui.select()| otherwise.
 
 vim:tw=78:ts=8:ft=help:norl:

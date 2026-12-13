@@ -20,6 +20,7 @@ function M.open(view_name)
       { "gg / G / [n]G", "First / last line or jump to line [n]" },
       { km.goto_row, "Prompt to jump to line number" },
       { "T", "Switch back to primary data view" },
+      { km.workspaces, "Switch Specio workspace" },
       { km.refresh, "Refresh source" },
       { km.close, "Close workspace" },
       { km.help, "Toggle this help" },
@@ -41,6 +42,7 @@ function M.open(view_name)
       { km.yank, "Copy raw event text" },
       { km.goto_source, "Jump to original source file & line" },
       { "T / " .. km.raw, "Switch to Table view (JSONL) / Raw view" },
+      { km.workspaces, "Switch Specio workspace" },
       { km.refresh .. " / " .. km.close, "Refresh log / close workspace" },
     }
   elseif view_name == "workbook" then
@@ -62,6 +64,7 @@ function M.open(view_name)
       { km.autofit .. " / " .. km.autofit_all, "Fit active / visible columns to loaded text" },
       { km.freeze .. " / " .. km.unfreeze, "Freeze rows and columns before the cursor / unfreeze" },
       { km.toggle_hidden .. " / " .. km.toggle_wrap, "Show or hide hidden cells / toggle wrapping" },
+      { km.workspaces, "Switch Specio workspace" },
       { km.refresh .. " / " .. km.close, "Refresh workbook / close workspace" },
     }
   elseif view_name == "tree" then
@@ -82,6 +85,7 @@ function M.open(view_name)
       { km.goto_source, "Jump to original source file & line" },
       { "]r / [r", "Next / previous record (JSONL files)" },
       { "T / " .. km.raw, "Switch to Table view (if eligible) / Raw view" },
+      { km.workspaces, "Switch Specio workspace" },
       { km.refresh .. " / " .. km.close, "Refresh source / close workspace" },
     }
   else
@@ -105,6 +109,7 @@ function M.open(view_name)
       { km.autofit .. " / " .. km.autofit_all, "Fit current / on-screen columns to loaded text" },
       { km.goto_source, "Jump to original source file & line" },
       { "T / " .. km.raw, "Switch to Tree view (JSON/JSONL) / Raw view" },
+      { km.workspaces, "Switch Specio workspace" },
       { km.refresh .. " / " .. km.close, "Refresh source / close workspace" },
     }
   end

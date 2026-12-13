@@ -5,7 +5,9 @@ h.describe("specio.config", function()
   h.it("provides sensible defaults without setup", function()
     config.reset()
     local cfg = config.get()
-    h.assert.eq(cfg.ui.layout, "tab")
+    h.assert.eq(cfg.ui.layout, "current")
+    h.assert.eq(cfg.ui.picker, "auto")
+    h.assert.eq(cfg.keymaps.workspaces, "gw")
     h.assert.eq(cfg.core.auto_install, false)
     h.assert.eq(cfg.core.log_level, "warn")
     h.assert.eq(cfg.table.freeze_header, true)
@@ -16,14 +18,17 @@ h.describe("specio.config", function()
   h.it("merges partial user overrides cleanly", function()
     config.reset()
     local cfg = config.setup({
-      ui = { layout = "float", icons = false },
+      ui = { layout = "tab", picker = "native", icons = false },
       table = { max_column_width = 50 },
+      keymaps = { workspaces = "gb" },
     })
-    h.assert.eq(cfg.ui.layout, "float")
+    h.assert.eq(cfg.ui.layout, "tab")
+    h.assert.eq(cfg.ui.picker, "native")
     h.assert.eq(cfg.ui.icons, false)
     h.assert.eq(cfg.ui.show_status, true)
     h.assert.eq(cfg.table.max_column_width, 50)
     h.assert.eq(cfg.table.min_column_width, 6)
+    h.assert.eq(cfg.keymaps.workspaces, "gb")
     config.reset()
   end)
 
@@ -31,6 +36,10 @@ h.describe("specio.config", function()
     h.assert.errors(function()
       config.setup({ ui = { layout = "invalid_layout" } })
     end, "ui%.layout")
+
+    h.assert.errors(function()
+      config.setup({ ui = { picker = "fzf_unknown" } })
+    end, "ui%.picker")
 
     h.assert.errors(function()
       config.setup({ core = { log_level = "verbose" } })

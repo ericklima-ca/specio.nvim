@@ -128,6 +128,8 @@ function M.new(session)
     search_truncated = false,
     current_match_idx = nil,
     auto_follow_initialized = false,
+    follow_suspended_on_hide = false,
+    follow_suspended_on_view_switch = false,
     unsubscribe_appended = nil,
   }, EventsView)
 
@@ -154,7 +156,9 @@ end
 
 function EventsView:_metrics()
   local cfg = config.get()
-  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  local win = self.session.active_window and self.session:active_window()
+    or (self.session.workspace and self.session.workspace.win)
+  local win_w, win_h = layout.window_dimensions(win)
   -- Title (1) + separator (1) + column header (1) + separator (1) = 4 lines
   local header_lines = 4
   local footer_lines = 0
@@ -307,6 +311,18 @@ function EventsView:fetch_page(page_idx, cb)
 end
 
 function EventsView:ensure_viewport_loaded(cb)
+  if self.session.closed or self.session.backend_lost then
+    if cb then
+      cb(nil, nil)
+    end
+    return
+  end
+  if self.session.is_visible and not self.session:is_visible() then
+    if cb then
+      cb(nil, nil)
+    end
+    return
+  end
   -- If lazily opening Event Stream (e.g. on JSONL), fetch page 0 first to bootstrap metadata.
   if not self.session.events_meta then
     self:fetch_page(0, cb)
@@ -393,9 +409,50 @@ function EventsView:_on_events_appended(params)
     self:clamp_cursor()
   end
 
-  if self.session.active_view == "events" then
+  if self.session.active_view == "events" and (not self.session.is_visible or self.session:is_visible()) then
     self:render()
     self:ensure_viewport_loaded()
+  else
+    self.session.render_dirty = true
+  end
+end
+
+---Suspend live-follow background polling while the workspace buffer is hidden.
+function EventsView:on_hide()
+  if
+    not self.session.closed
+    and not self.session.backend_lost
+    and self:is_following()
+    and not self:is_paused()
+  then
+    self.follow_suspended_on_hide = true
+    self:pause_follow({ silent = true, internal = true })
+  end
+end
+
+---Resume live-follow polling (and ingest backlog) when a hidden workspace becomes visible again.
+function EventsView:on_show()
+  if
+    self.follow_suspended_on_hide
+    and not self.session.closed
+    and not self.session.backend_lost
+    and self.session.active_view == "events"
+  then
+    self.follow_suspended_on_hide = false
+    self:resume_follow()
+  end
+end
+
+---Suspend live-follow background polling when switching to another view inside the same workspace.
+function EventsView:on_deactivate()
+  if
+    not self.session.closed
+    and not self.session.backend_lost
+    and self:is_following()
+    and not self:is_paused()
+  then
+    self.follow_suspended_on_view_switch = true
+    self:pause_follow({ silent = true, internal = true })
   end
 end
 
@@ -407,6 +464,9 @@ function EventsView:start_follow(cb)
     end
     return
   end
+
+  self.follow_suspended_on_hide = false
+  self.follow_suspended_on_view_switch = false
 
   self.session.client:request("events.follow", {
     session_id = self.session.session_id,
@@ -431,8 +491,14 @@ function EventsView:start_follow(cb)
       self.cursor_idx = total - 1
       self.row_offset = math.max(0, total - body_h)
     end
-    self:render()
-    self:ensure_viewport_loaded()
+    if self.session.is_visible and not self.session:is_visible() then
+      self:on_hide()
+    elseif self.session.active_view ~= "events" then
+      self:on_deactivate()
+    else
+      self:render()
+      self:ensure_viewport_loaded()
+    end
     if cb then
       cb(nil, res)
     end
@@ -441,6 +507,10 @@ end
 
 function EventsView:pause_follow(opts, cb)
   opts = opts or {}
+  if not opts.internal then
+    self.follow_suspended_on_hide = false
+    self.follow_suspended_on_view_switch = false
+  end
   if not self:is_following() or self:is_paused() then
     if cb then
       cb(nil, nil)
@@ -452,7 +522,9 @@ function EventsView:pause_follow(opts, cb)
   if self.session.events_meta then
     self.session.events_meta.paused = true
   end
-  self:render()
+  if not opts.internal then
+    self:render()
+  end
 
   self.session.client:request("events.pause", {
     session_id = self.session.session_id,
@@ -469,8 +541,17 @@ function EventsView:pause_follow(opts, cb)
       end
       return
     end
+    -- If the workspace became visible again and resumed while pause was in flight, don't clobber active state.
+    if opts.internal and self.session.is_visible and self.session:is_visible() and self.session.active_view == "events" and not self.follow_suspended_on_hide then
+      if cb then
+        cb(nil, res)
+      end
+      return
+    end
     self.session.events_meta = res.events_meta
-    self:render()
+    if not opts.internal then
+      self:render()
+    end
     if cb then
       cb(nil, res)
     end
@@ -478,6 +559,8 @@ function EventsView:pause_follow(opts, cb)
 end
 
 function EventsView:resume_follow(cb)
+  self.follow_suspended_on_hide = false
+  self.follow_suspended_on_view_switch = false
   self.session.client:request("events.resume", {
     session_id = self.session.session_id,
     poll_interval_ms = 150,
@@ -502,8 +585,14 @@ function EventsView:resume_follow(cb)
       self.cursor_idx = total - 1
       self.row_offset = math.max(0, total - body_h)
     end
-    self:render()
-    self:ensure_viewport_loaded()
+    if self.session.is_visible and not self.session:is_visible() then
+      self:on_hide()
+    elseif self.session.active_view ~= "events" then
+      self:on_deactivate()
+    else
+      self:render()
+      self:ensure_viewport_loaded()
+    end
     if cb then
       cb(nil, res)
     end
@@ -877,7 +966,9 @@ function EventsView:inspect_current(cb)
       end
       return
     end
-    inspector.open_event(self.session, res.inspection)
+    if not self.session.is_visible or self.session:is_visible() then
+      inspector.open_event(self.session, res.inspection)
+    end
     if cb then
       cb(nil, res)
     end
@@ -920,7 +1011,7 @@ function EventsView:goto_source()
     session_id = self.session.session_id,
     view_index = self.cursor_idx,
   }, function(err, res)
-    if self.session.closed then
+    if self.session.closed or (self.session.is_visible and not self.session:is_visible()) then
       return
     end
     if err then
@@ -940,9 +1031,18 @@ function EventsView:render()
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
     return
   end
+  if self.session.is_visible and not self.session:is_visible() then
+    self.session.render_dirty = true
+    return
+  end
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
+  local active_win = self.session.active_window and self.session:active_window() or ws.win
+  local win_w_dim, win_h_dim = layout.window_dimensions(active_win)
+  if self.session.note_rendered_size then
+    self.session:note_rendered_size(win_w_dim, win_h_dim)
+  end
   local body_h, win_w, header_lines = self:_metrics()
   local rule = text.rule(g.rule, win_w)
 
@@ -1274,9 +1374,11 @@ function EventsView:render()
     })
   end
 
-  if ws.win and vim.api.nvim_win_is_valid(ws.win) then
-    local target_line = math.min(#lines, header_lines + (self.cursor_idx - self.row_offset) + 1)
-    layout.set_cursor_locked(ws.win, math.max(1, target_line), 0)
+  local target_line = math.min(#lines, header_lines + (self.cursor_idx - self.row_offset) + 1)
+  if self.session.sync_cursor_in_windows then
+    self.session:sync_cursor_in_windows(math.max(1, target_line), 0)
+  elseif ws.win and vim.api.nvim_win_is_valid(ws.win) then
+    layout.set_cursor_locked(ws.win, math.max(1, target_line), 0, ws.buf)
   end
 end
 
@@ -1286,6 +1388,16 @@ function EventsView:activate()
   self:bind_keymaps()
   self:clamp_cursor()
   self:render()
+  if
+    self.follow_suspended_on_view_switch
+    and not self.session.closed
+    and not self.session.backend_lost
+    and (not self.session.is_visible or self.session:is_visible())
+  then
+    self.follow_suspended_on_view_switch = false
+    self:resume_follow()
+    return
+  end
   self:ensure_viewport_loaded(function()
     if
       not self.auto_follow_initialized
@@ -1377,6 +1489,7 @@ function EventsView:bind_keymaps()
     end
   end, "Specio Events: switch to Table view")
   map(km.raw, function() self.session:switch_view("raw") end, "Specio Events: raw view")
+  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Events: switch workspace")
   map(km.refresh, function() self.session:refresh() end, "Specio Events: refresh")
   map(km.help, function() help_ui.open("events") end, "Specio Events: help")
   map(km.close, function() self.session:close() end, "Specio Events: close")

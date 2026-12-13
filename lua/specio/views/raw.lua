@@ -29,7 +29,9 @@ end
 
 function RawView:_metrics()
   local cfg = config.get()
-  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  local win = self.session.active_window and self.session:active_window()
+    or (self.session.workspace and self.session.workspace.win)
+  local win_w, win_h = layout.window_dimensions(win)
   local header_lines = 2
   local footer_lines = 0
   if cfg.ui.show_status or cfg.ui.show_help then
@@ -45,6 +47,12 @@ function RawView:invalidate()
 end
 
 function RawView:fetch_if_needed()
+  if self.session.closed or self.session.backend_lost then
+    return
+  end
+  if self.session.is_visible and not self.session:is_visible() then
+    return
+  end
   local body_h = self:_metrics()
   if
     self.cached_offset ~= nil
@@ -94,9 +102,18 @@ function RawView:render()
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
     return
   end
+  if self.session.is_visible and not self.session:is_visible() then
+    self.session.render_dirty = true
+    return
+  end
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
+  local active_win = self.session.active_window and self.session:active_window() or ws.win
+  local win_w_dim, win_h_dim = layout.window_dimensions(active_win)
+  if self.session.note_rendered_size then
+    self.session:note_rendered_size(win_w_dim, win_h_dim)
+  end
   local body_h, win_w, header_lines = self:_metrics()
   local rule = text.rule(g.rule, win_w)
 
@@ -189,9 +206,11 @@ function RawView:render()
     pcall(vim.api.nvim_buf_set_extmark, ws.buf, NS, m.line, m.s, { end_col = m.e, hl_group = m.hl })
   end
 
-  if ws.win and vim.api.nvim_win_is_valid(ws.win) then
-    local row = math.min(#lines, header_lines + (self.cursor_line - self.line_offset) + 1)
-    layout.set_cursor_locked(ws.win, math.max(1, row), 0)
+  local row = math.min(#lines, header_lines + (self.cursor_line - self.line_offset) + 1)
+  if self.session.sync_cursor_in_windows then
+    self.session:sync_cursor_in_windows(math.max(1, row), 0)
+  elseif ws.win and vim.api.nvim_win_is_valid(ws.win) then
+    layout.set_cursor_locked(ws.win, math.max(1, row), 0, ws.buf)
   end
 end
 
@@ -291,10 +310,15 @@ function RawView:activate()
         self.session:switch_view(target)
       end
     end)
+    map(km.workspaces, function() require("specio.ui.switcher").open() end)
     map(km.refresh, function() self.session:refresh() end)
     map(km.help, function() help_ui.open("raw") end)
     map(km.close, function() self.session:close() end)
   end
+  self:fetch_if_needed()
+end
+
+function RawView:ensure_viewport_loaded()
   self:fetch_if_needed()
 end
 

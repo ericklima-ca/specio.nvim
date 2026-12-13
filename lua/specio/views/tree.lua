@@ -74,7 +74,9 @@ end
 ---@return integer body_height, integer win_width, integer header_lines
 function TreeView:_metrics()
   local cfg = config.get()
-  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  local win = self.session.active_window and self.session:active_window()
+    or (self.session.workspace and self.session.workspace.win)
+  local win_w, win_h = layout.window_dimensions(win)
   local header_lines = 2
   local footer_lines = 0
   if cfg.ui.show_status or cfg.ui.show_help then
@@ -488,7 +490,9 @@ function TreeView:inspect_current(cb)
       end
       return
     end
-    inspector.open_node(self.session, res.inspection)
+    if not self.session.is_visible or self.session:is_visible() then
+      inspector.open_node(self.session, res.inspection)
+    end
     if cb then
       cb(nil, res.inspection)
     end
@@ -504,6 +508,9 @@ function TreeView:yank_current(subtree, cb)
     session_id = self.session.session_id,
     node_id = node.node_id,
   }, function(err, res)
+    if self.session.closed then
+      return
+    end
     if err or not res or not res.inspection then
       vim.notify("Specio copy failed: " .. protocol.format_error(err or "unknown"), vim.log.levels.ERROR)
       if cb then
@@ -810,9 +817,18 @@ function TreeView:render()
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
     return
   end
+  if self.session.is_visible and not self.session:is_visible() then
+    self.session.render_dirty = true
+    return
+  end
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
+  local active_win = self.session.active_window and self.session:active_window() or ws.win
+  local win_w_dim, win_h_dim = layout.window_dimensions(active_win)
+  if self.session.note_rendered_size then
+    self.session:note_rendered_size(win_w_dim, win_h_dim)
+  end
   local body_h, win_w, header_lines = self:_metrics()
   local rule = text.rule(g.rule, win_w)
 
@@ -1074,9 +1090,13 @@ function TreeView:render()
     })
   end
 
-  if ws.win and vim.api.nvim_win_is_valid(ws.win) and #self.visible_rows > 0 then
+  if #self.visible_rows > 0 then
     local target_line = math.min(#lines, header_lines + (self.cursor_idx - self.row_offset) + 1)
-    layout.set_cursor_locked(ws.win, target_line, 0)
+    if self.session.sync_cursor_in_windows then
+      self.session:sync_cursor_in_windows(target_line, 0)
+    elseif ws.win and vim.api.nvim_win_is_valid(ws.win) then
+      layout.set_cursor_locked(ws.win, target_line, 0, ws.buf)
+    end
   end
 end
 
@@ -1209,6 +1229,7 @@ function TreeView:bind_keymaps()
     end
   end, "Specio Tree: switch to Table view")
   map(km.raw, function() self.session:switch_view("raw") end, "Specio Tree: raw view")
+  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Tree: switch workspace")
   map(km.refresh, function() self.session:refresh() end, "Specio Tree: refresh")
   map(km.help, function() help_ui.open("tree") end, "Specio Tree: help")
   map(km.close, function() self.session:close() end, "Specio Tree: close")

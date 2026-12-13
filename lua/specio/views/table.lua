@@ -144,7 +144,9 @@ end
 ---@return integer body_height, integer win_width, integer header_lines, integer footer_lines
 function TableView:_layout_metrics()
   local cfg = config.get()
-  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  local win = self.session.active_window and self.session:active_window()
+    or (self.session.workspace and self.session.workspace.win)
+  local win_w, win_h = layout.window_dimensions(win)
   local header_lines = cfg.table.freeze_header and 4 or 2
   local footer_lines = 0
   if cfg.ui.show_status or cfg.ui.show_help then
@@ -371,6 +373,12 @@ end
 
 ---Ensure visible rows + overscan pages are requested asynchronously from `specio-core`.
 function TableView:ensure_viewport_loaded()
+  if self.session.closed or self.session.backend_lost then
+    return
+  end
+  if self.session.is_visible and not self.session:is_visible() then
+    return
+  end
   local total = self:row_count()
   if total == 0 then
     self:render()
@@ -476,9 +484,18 @@ function TableView:render()
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
     return
   end
+  if self.session.is_visible and not self.session:is_visible() then
+    self.session.render_dirty = true
+    return
+  end
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
+  local active_win = self.session.active_window and self.session:active_window() or ws.win
+  local win_w_dim, win_h_dim = layout.window_dimensions(active_win)
+  if self.session.note_rendered_size then
+    self.session:note_rendered_size(win_w_dim, win_h_dim)
+  end
   local body_h, win_w, header_lines = self:_layout_metrics()
   local meta = self.session.table_meta or { columns = {}, total_rows = 0, filtered_rows = 0, total_cols = 0 }
   local vis_cols = self:visible_columns()
@@ -915,11 +932,15 @@ function TableView:render()
   end
 
   -- Position Neovim cursor on the active data row & active column while locking viewport leftcol = 0
-  if ws.win and vim.api.nvim_win_is_valid(ws.win) and filtered_rows > 0 then
+  if filtered_rows > 0 then
     local target_line = cursor_line or math.min(#lines, header_lines + (self.cursor_row - self.row_offset) + 1)
     local line_len = #(lines[target_line] or "")
     local target_col = math.max(0, math.min(math.max(0, line_len - 1), active_cell_byte_col))
-    layout.set_cursor_locked(ws.win, target_line, target_col)
+    if self.session.sync_cursor_in_windows then
+      self.session:sync_cursor_in_windows(target_line, target_col)
+    elseif ws.win and vim.api.nvim_win_is_valid(ws.win) then
+      layout.set_cursor_locked(ws.win, target_line, target_col, ws.buf)
+    end
   end
 end
 
@@ -1171,7 +1192,9 @@ function TableView:inspect_current_cell(cb)
       end
       return
     end
-    inspector.open(self.session, res)
+    if not self.session.is_visible or self.session:is_visible() then
+      inspector.open(self.session, res)
+    end
     if cb then
       cb(nil, res)
     end
@@ -1261,6 +1284,9 @@ function TableView:goto_source()
     view_row = self.cursor_row,
     col_index = actual_col,
   }, function(err, res)
+    if self.session.closed or (self.session.is_visible and not self.session:is_visible()) then
+      return
+    end
     if err or not res or not res.source then
       vim.notify("Specio: unable to locate original source position", vim.log.levels.WARN)
       return
@@ -1680,6 +1706,7 @@ function TableView:bind_keymaps()
       vim.notify("Specio: " .. reason, vim.log.levels.INFO)
     end
   end, "Specio: raw view")
+  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio: switch workspace")
   map(km.refresh, function() self.session:refresh() end, "Specio: refresh")
   map(km.help, function() help_ui.open("table") end, "Specio: help")
   map(km.close, function() self.session:close() end, "Specio: close")

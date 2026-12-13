@@ -92,7 +92,7 @@ function M.new(session)
     columns = {}, -- WorkbookColumnDto[] from viewport
     loading_message = nil,
     error_message = nil,
-    -- Source presentation (ADR-009). `source` and `compact` address the sheet from A1 using the
+    -- Source presentation (ADR-008). `source` and `compact` address the sheet from A1 using the
     -- result of `workbook.sheet_layout`; `semantic` keeps the used-range view.
     sheet_layout = nil,
     layout_gen = 0,
@@ -592,7 +592,9 @@ end
 ---@return integer body_h, integer win_w, integer header_lines
 function WorkbookView:_metrics()
   local cfg = config.get()
-  local win_w, win_h = layout.window_dimensions(self.session.workspace and self.session.workspace.win)
+  local win = self.session.active_window and self.session:active_window()
+    or (self.session.workspace and self.session.workspace.win)
+  local win_w, win_h = layout.window_dimensions(win)
   -- Title + (optional formula bar) + top sep + Excel col letters + header sep
   local header_lines = (cfg.workbook.show_formula_bar and 5 or 4)
   -- Footer: sep + sheet tab bar + optional status + optional help
@@ -1194,6 +1196,12 @@ function WorkbookView:_visible_col_windows()
 end
 
 function WorkbookView:ensure_viewport_loaded()
+  if self.session.closed or self.session.backend_lost then
+    return
+  end
+  if self.session.is_visible and not self.session:is_visible() then
+    return
+  end
   if self:_absolute() and not self.sheet_layout then
     self:_load_layout()
     self:render()
@@ -1328,9 +1336,18 @@ function WorkbookView:render()
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
     return
   end
+  if self.session.is_visible and not self.session:is_visible() then
+    self.session.render_dirty = true
+    return
+  end
 
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
+  local active_win = self.session.active_window and self.session:active_window() or ws.win
+  local win_w_dim, win_h_dim = layout.window_dimensions(active_win)
+  if self.session.note_rendered_size then
+    self.session:note_rendered_size(win_w_dim, win_h_dim)
+  end
   local body_h, win_w, header_lines = self:_metrics()
   local rule = text.rule(g.rule, win_w)
   local sheet = self:active_sheet_summary()
@@ -1454,6 +1471,11 @@ function WorkbookView:render()
     total_rows, active_byte_col, cursor_target_line =
       self:_render_source_grid(lines, add_mark, cfg, g, body_h, win_w, rule)
   else
+    if self.session.windows then
+      for _, w in ipairs(self.session:windows()) do
+        layout.restore_window_hl_ns(w)
+      end
+    end
     -- Compute visible Excel columns starting from `col_offset`
     local total_cols = self:col_count()
     local start_col = (sheet and sheet.start_col) or 0
@@ -1751,12 +1773,16 @@ function WorkbookView:render()
     })
   end
 
-  if ws.win and vim.api.nvim_win_is_valid(ws.win) and total_rows > 0 then
+  if total_rows > 0 then
     local target_line = cursor_target_line
       or math.min(#lines, header_lines + (self.cursor_rel_row - self.row_offset) + 1)
     local line_len = #(lines[target_line] or "")
     local target_col = math.max(0, math.min(math.max(0, line_len - 1), active_byte_col))
-    layout.set_cursor_locked(ws.win, target_line, target_col)
+    if self.session.sync_cursor_in_windows then
+      self.session:sync_cursor_in_windows(target_line, target_col)
+    elseif ws.win and vim.api.nvim_win_is_valid(ws.win) then
+      layout.set_cursor_locked(ws.win, target_line, target_col, ws.buf)
+    end
   end
 end
 
@@ -2878,7 +2904,9 @@ function WorkbookView:inspect_current(cb)
       return
     end
     res.inspection.presentation = self:presentation_facts(abs_r, abs_c)
-    inspector.open_workbook_cell(self.session, res.inspection)
+    if not self.session.is_visible or self.session:is_visible() then
+      inspector.open_workbook_cell(self.session, res.inspection)
+    end
     if cb then
       cb(nil, res.inspection)
     end
@@ -3379,6 +3407,7 @@ function WorkbookView:bind_keymaps()
     end
   end, "Specio Workbook: show or hide hidden rows and columns")
   map(km.toggle_wrap, function() self:toggle_wrap() end, "Specio Workbook: toggle wrapping")
+  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Workbook: switch workspace")
   map(km.refresh, function() self.session:refresh() end, "Specio Workbook: refresh")
   map(km.help, function() help_ui.open("workbook") end, "Specio Workbook: help")
   map(km.close, function() self.session:close() end, "Specio Workbook: close")
