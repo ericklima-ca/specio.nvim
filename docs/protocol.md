@@ -149,7 +149,7 @@ Viewport cells include `kind`, `display` (truncated to `max_cell_chars`, sanitiz
 rendering metadata), and `truncated` (boolean). Full untruncated content, raw text, and source
 coordinates are returned by `table.inspect_cell`.
 
-## 6. Methods (Phase 0 & Phase 1)
+## 6. RPC Methods
 
 ### Core Lifecycle
 

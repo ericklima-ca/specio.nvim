@@ -25,7 +25,7 @@ asynchronously in the persistent Rust companion binary `specio-core` over
 MessagePack-RPC, while Neovim renders virtualized views natively with zero
 mandatory plugin dependencies.
 
-Currently implemented formats (Phases 0–4 — all MVP formats & views):
+Supported formats:
 - CSV (`.csv`) — Table and Raw views
 - TSV (`.tsv`) — Table and Raw views
 - JSON (`.json`) — Tree view, Table projection (arrays of objects), Raw view
@@ -111,10 +111,10 @@ and |:Specio-reset-view| undoes them all):
                             comes back.
 
 Planned commands (return clear status messages until implemented):
-:Specio profile             Column profiling (Phase 5).
-:Specio chart               Terminal-native charts (Phase 5).
-:Specio install             Download verified companion binary (Phase 6).
-:Specio update              Update companion binary (Phase 6).
+:Specio profile             Column statistical profiling.
+:Specio chart               Terminal-native charts.
+:Specio install             Download verified companion binary.
+:Specio update              Update companion binary.
 
 ==============================================================================
 4. KEYMAPS                                                    *specio-keymaps*
