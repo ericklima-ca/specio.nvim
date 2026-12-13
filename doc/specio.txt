@@ -43,7 +43,12 @@ Supported formats:
 ==============================================================================
 2. QUICK START                                             *specio-quickstart*
 
-1. Build `specio-core` locally:
+1. Install the `specio-core` companion binary inside Neovim (downloads and
+   SHA-256 verifies a prebuilt GitHub Release binary):
+>vim
+   :Specio install
+<
+   Or build locally from source:
 >bash
    cd core && cargo build --release
 <
@@ -75,6 +80,14 @@ Supported formats:
 :Specio refresh             Re-read the active source from disk.
 :Specio close [all]         Close the current workspace (or all) and
                             release its backend session.
+                                                             *:Specio-install*
+:Specio install [tag|latest]
+                            Download, SHA-256 verify, and install the prebuilt
+                            `specio-core` binary into |stdpath()| data dir.
+                                                              *:Specio-update*
+:Specio update [tag|latest]
+                            Update the installed `specio-core` binary to the
+                            latest (or specified) GitHub Release.
 
 Workbook view only (viewer overrides; the workbook file is never changed,
 and |:Specio-reset-view| undoes them all):
@@ -113,8 +126,6 @@ and |:Specio-reset-view| undoes them all):
 Planned commands (return clear status messages until implemented):
 :Specio profile             Column statistical profiling.
 :Specio chart               Terminal-native charts.
-:Specio install             Download verified companion binary.
-:Specio update              Update companion binary.
 
 ==============================================================================
 4. KEYMAPS                                                    *specio-keymaps*
@@ -184,6 +195,8 @@ override defaults:
      core = {
        path = nil,
        auto_install = false,
+       repo = "ericklima-ca/specio.nvim",
+       version = nil,
        log_level = "warn",
      },
      ui = {
@@ -258,6 +271,15 @@ invents one; its gridlines, frozen columns and wrapping are viewer options.
                                                                *specio.close()*
 `require("specio").close(opts)`
   Close the active session, a specific `opts.session`, or all (`opts.all = true`).
+
+                                                             *specio.install()*
+`require("specio").install(opts, cb)`
+  Download, SHA-256 verify, and install the prebuilt `specio-core` binary.
+  `opts` supports: `version`, `repo`, `force`, `sync`, `silent`.
+
+                                                              *specio.update()*
+`require("specio").update(opts, cb)`
+  Update the installed `specio-core` binary to the latest (or given) release.
 
                                                             *specio.sessions()*
 `require("specio").sessions()`

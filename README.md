@@ -57,9 +57,27 @@ An extensible, local-first, high-performance data exploration, inspection, and v
 
 ## Installation
 
-Requires **Neovim >= 0.11** and a stable **Rust toolchain** (`rustc` + `cargo`) to build the `specio-core` companion binary (prebuilt GitHub Release binaries are planned).
+Requires **Neovim >= 0.11**.
+
+### Prebuilt Binary (Recommended — no Rust required)
+
+Prebuilt `specio-core` binaries for `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, and `windows-x86_64` are published on GitHub Releases with `SHA256SUMS` verification (`curl` required; binaries are verified before installation).
 
 With [lazy.nvim](https://github.com/folke/lazy.nvim):
+
+```lua
+{
+  "ericklima-ca/specio.nvim",
+  version = "*",
+  build = ":Specio install",
+  cmd = { "Specio" },
+  opts = {},
+}
+```
+
+### Build from Source
+
+Requires a stable Rust toolchain (`rustc` + `cargo`):
 
 ```lua
 {
@@ -110,7 +128,9 @@ Verify your environment inside Neovim:
 | `:Specio presentation <source\|compact\|semantic>` | Switch workbook presentation mode |
 | `:Specio reset-view` | Clear local view overrides and restore the workbook's own layout |
 | `:Specio close [all]` | Close the current workspace (or all) and release its backend session |
-| `:Specio profile` / `chart` / `install` / `update` | Planned commands (report clear status explanations) |
+| `:Specio install [tag\|latest]` | Download, SHA-256 verify, and install the prebuilt `specio-core` binary |
+| `:Specio update [tag\|latest]` | Update the installed `specio-core` binary to the latest (or given) release |
+| `:Specio profile` / `chart` | Planned commands (report clear status explanations) |
 
 ## Workspaces and Buffers
 
@@ -218,7 +238,9 @@ No configuration is required. Override defaults via `require("specio").setup({..
 require("specio").setup({
   core = {
     path = nil, -- auto-discovers local build, data dir, or PATH
-    auto_install = false,
+    auto_install = false, -- opt-in automatic download on first launch
+    repo = "ericklima-ca/specio.nvim",
+    version = nil, -- nil = match plugin version on install / latest on update
     log_level = "warn",
   },
   ui = {
@@ -284,6 +306,8 @@ specio.workspaces()    -- open workspaces, most recently used first
 specio.current()       -- workspace in the current buffer, or nil
 specio.refresh()
 specio.close()         -- or specio.close({ all = true })
+specio.install()       -- download & SHA-256 verify specio-core binary
+specio.update()        -- update installed specio-core binary to latest release
 ```
 
 > An in-memory `specio.inspect({ format = "json" | "table", ... })` API for third-party plugin integration is planned.
@@ -315,14 +339,13 @@ Measured locally via `./scripts/bench_csv.sh` using a release `specio-core` bina
 ## Known Limitations
 
 - XLSX formulas display their stored cached results (Specio intentionally does not recalculate spreadsheets). Legacy binary `.xls` and encrypted `.xlsx` workbooks are rejected with actionable diagnostics.
-- Prebuilt binary downloads (`:Specio install` / `:Specio update`) are not yet published; building from source requires Cargo.
+- Prebuilt binaries cover `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, and `windows-x86_64`; other platforms can build from source with Cargo.
 - `stylua` and `luacheck` are configured (`.stylua.toml`, `.luacheckrc`) for local linting and formatting if installed.
 
 ## Roadmap
 
 - In-memory `specio.inspect()` Lua API for external plugin integration
 - Column statistical profiling (`:Specio profile`) and terminal-native charts (`:Specio chart`)
-- Prebuilt cross-platform GitHub Release binaries with SHA-256 verification (`:Specio install` / `:Specio update`)
 
 ## Contributing
 

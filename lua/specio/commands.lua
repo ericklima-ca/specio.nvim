@@ -32,6 +32,8 @@ local SUBCOMMANDS = {
 
 local ARGS = {
   close = { "all" },
+  install = { "latest" },
+  update = { "latest" },
   autofit = { "all" },
   wrap = { "toggle", "on", "off" },
   gridlines = { "toggle", "on", "off" },
@@ -288,11 +290,18 @@ function M.execute(cmd_opts)
   end
 
   if sub == "install" or sub == "update" then
-    vim.notify(
-      "Specio: prebuilt GitHub Release binary installation is planned for Phase 6. "
-        .. "For now, build from source with `cd core && cargo build --release` and verify with `:checkhealth specio`.",
-      vim.log.levels.INFO
-    )
+    local installer = require("specio.core.installer")
+    local is_headless = #vim.api.nvim_list_uis() == 0
+    local version = args[2]
+    local opts = {
+      version = (version and version ~= "") and version or nil,
+      sync = is_headless,
+    }
+    if sub == "update" then
+      installer.update(opts)
+    else
+      installer.install(opts)
+    end
     return
   end
 

@@ -34,7 +34,8 @@ function M.check()
     health.error(
       "specio-core binary not found",
       {
-        "Build locally: cd core && cargo build --release",
+        "Download prebuilt binary: :Specio install",
+        "Or build locally: cd core && cargo build --release",
         "Or set core.path in require('specio').setup({ core = { path = '/path/to/specio-core' } })",
         "Searched: " .. table.concat(searched, ", "),
       }
@@ -42,6 +43,12 @@ function M.check()
     return
   end
   health.ok(string.format("specio-core binary found (%s): %s", bin_source, bin_path))
+  if bin_source == "data-dir" then
+    local meta = require("specio.core.installer").read_installed_meta()
+    if meta and meta.version then
+      health.info("Installed release: " .. tostring(meta.version))
+    end
+  end
 
   -- 4. Backend startup & protocol handshake
   local probe = client_mod.new({ binary_path = bin_path })

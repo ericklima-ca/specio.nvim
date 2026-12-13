@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to build and attach binaries to (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Resolve tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag: $TAG (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Check tag matches Cargo.toml and protocol.lua
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          EXPECTED="${TAG#v}"
+          CARGO_VER="$(sed -nE 's/^version = "([^"]+)"/\1/p' core/Cargo.toml | head -n 1)"
+          LUA_VER="$(sed -nE 's/^M\.CLIENT_VERSION = "([^"]+)"/\1/p' lua/specio/core/protocol.lua | head -n 1)"
+          echo "Tag:          $TAG ($EXPECTED)"
+          echo "Cargo.toml:   $CARGO_VER"
+          echo "protocol.lua: $LUA_VER"
+          if [[ "$CARGO_VER" != "$EXPECTED" || "$LUA_VER" != "$EXPECTED" ]]; then
+            echo "Version mismatch: tag ($EXPECTED), Cargo.toml ($CARGO_VER), protocol.lua ($LUA_VER)" >&2
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.asset }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            asset: specio-core-macos-arm64
+            bin: specio-core
+            smoke_test: true
+          - os: macos-14
+            target: x86_64-apple-darwin
+            asset: specio-core-macos-x86_64
+            bin: specio-core
+            smoke_test: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: specio-core-linux-x86_64
+            bin: specio-core
+            musl_static: true
+            smoke_test: true
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            asset: specio-core-linux-arm64
+            bin: specio-core
+            musl_static: true
+            cross_arm64: true
+            smoke_test: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: specio-core-windows-x86_64.exe
+            bin: specio-core.exe
+            smoke_test: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux musl / cross-compile tools
+        if: matrix.musl_static
+        shell: bash
+        run: |
+          sudo apt-get update
+          if [[ "${{ matrix.cross_arm64 }}" == "true" ]]; then
+            sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+          else
+            sudo apt-get install -y --no-install-recommends musl-tools
+          fi
+
+      - name: Build specio-core (${{ matrix.target }})
+        working-directory: core
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: ${{ matrix.cross_arm64 && 'aarch64-linux-gnu-gcc' || '' }}
+          RUSTFLAGS: ${{ matrix.musl_static && '-C target-feature=+crt-static' || '' }}
+        run: |
+          cargo build --release --locked --target "${{ matrix.target }}"
+
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "core/target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+          if [[ "${{ matrix.os }}" != "windows-latest" ]]; then
+            chmod +x "dist/${{ matrix.asset }}"
+          fi
+          ls -lh "dist/${{ matrix.asset }}"
+
+      - name: Smoke-test native binary
+        if: matrix.smoke_test
+        shell: bash
+        run: |
+          "./dist/${{ matrix.asset }}" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS
+        working-directory: dist
+        shell: bash
+        run: |
+          EXPECTED=(
+            specio-core-macos-arm64
+            specio-core-macos-x86_64
+            specio-core-linux-arm64
+            specio-core-linux-x86_64
+            specio-core-windows-x86_64.exe
+          )
+          for f in "${EXPECTED[@]}"; do
+            if [[ ! -s "$f" ]]; then
+              echo "Missing or empty release artifact: $f" >&2
+              exit 1
+            fi
+          done
+          LC_ALL=C sha256sum "${EXPECTED[@]}" > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Specio.nvim $TAG" \
+              --generate-notes \
+              --verify-tag
+          fi

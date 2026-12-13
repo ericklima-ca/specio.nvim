@@ -83,4 +83,20 @@ function M.client()
   return client.shared()
 end
 
+---Download, SHA-256 verify, and install the prebuilt `specio-core` binary from GitHub Releases.
+---@param opts table|nil { version?: string, repo?: string, force?: boolean, sync?: boolean, silent?: boolean }
+---@param cb fun(err: table|nil, result: table|nil)|nil
+---@return table|nil, table|nil
+function M.install(opts, cb)
+  return require("specio.core.installer").install(opts, cb)
+end
+
+---Update the installed `specio-core` binary to the latest (or specified) GitHub Release.
+---@param opts table|nil { version?: string, repo?: string, force?: boolean, sync?: boolean, silent?: boolean }
+---@param cb fun(err: table|nil, result: table|nil)|nil
+---@return table|nil, table|nil
+function M.update(opts, cb)
+  return require("specio.core.installer").update(opts, cb)
+end
+
 return M

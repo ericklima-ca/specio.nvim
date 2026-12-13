@@ -46,6 +46,14 @@ h.describe("specio.config", function()
     end, "core%.log_level")
 
     h.assert.errors(function()
+      config.setup({ core = { repo = "not a valid repo" } })
+    end, "core%.repo")
+
+    h.assert.errors(function()
+      config.setup({ core = { version = "../evil" } })
+    end, "core%.version")
+
+    h.assert.errors(function()
       config.setup({ table = { min_column_width = 20, max_column_width = 10 } })
     end, "max_column_width")
 
