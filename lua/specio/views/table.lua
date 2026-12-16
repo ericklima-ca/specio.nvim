@@ -1,11 +1,14 @@
 local axis = require("specio.ui.grid.axis")
 local config = require("specio.config")
-local help_ui = require("specio.ui.help")
+local modal = require("specio.ui.modal")
+local actions = require("specio.actions.registry")
+local action_context = require("specio.actions.context")
+local chrome = require("specio.ui.chrome")
+local icons = require("specio.ui.icons")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
 local pages_mod = require("specio.ui.grid.pages")
-local picker = require("specio.ui.picker")
 local protocol = require("specio.core.protocol")
 local text = require("specio.utils.text")
 
@@ -67,6 +70,14 @@ function M.new(session)
   return self
 end
 
+local function column_type_prefix(cfg, schema)
+  if not (cfg.table.freeze_header and cfg.ui.icons and schema and type(schema.inferred_type) == "string") then
+    return ""
+  end
+  local icon = icons.get("type_" .. schema.inferred_type)
+  return icon ~= "" and (icon .. " ") or ""
+end
+
 function TableView:sync_columns_from_meta()
   local meta = self.session.table_meta
   if not meta or not meta.columns then
@@ -93,6 +104,10 @@ function TableView:sync_columns_from_meta()
     end
     if not self.col_widths[col.index] then
       local w = col.suggested_width or cfg.table.min_column_width
+      local prefix = column_type_prefix(cfg, col)
+      if prefix ~= "" then
+        w = math.max(w, vim.api.nvim_strwidth(prefix .. (col.name or "")))
+      end
       w = math.max(cfg.table.min_column_width, math.min(cfg.table.max_column_width, w))
       self.col_widths[col.index] = w
     end
@@ -141,20 +156,26 @@ function TableView:invalidate_cache()
   )
 end
 
+function TableView:_has_operations()
+  return self.search_query ~= nil
+    or #(self.session.active_filters and self.session.active_filters.filters or {}) > 0
+    or #(self.session.active_sort or {}) > 0
+end
+
 ---@return integer body_height, integer win_width, integer header_lines, integer footer_lines
 function TableView:_layout_metrics()
   local cfg = config.get()
   local win = self.session.active_window and self.session:active_window()
     or (self.session.workspace and self.session.workspace.win)
   local win_w, win_h = layout.window_dimensions(win)
-  local header_lines = cfg.table.freeze_header and 4 or 2
+  local header_lines = 1 + (cfg.table.freeze_header and 1 or 0) + (self:_has_operations() and 1 or 0)
   local footer_lines = 0
-  if cfg.ui.show_status or cfg.ui.show_help then
+  if cfg.ui.show_status or chrome.show_hints() then
     footer_lines = 1 -- separator
     if cfg.ui.show_status then
       footer_lines = footer_lines + 1
     end
-    if cfg.ui.show_help then
+    if chrome.show_hints() then
       footer_lines = footer_lines + 1
     end
   end
@@ -479,6 +500,24 @@ function TableView:_is_col_filtered(actual_col)
   return false
 end
 
+function TableView:_header_suffix(actual, glyphs, width)
+  local suffix, used = "", 0
+  local sort = self:_sort_indicator_for(actual, glyphs)
+  if sort then
+    local cells = vim.api.nvim_strwidth(sort) + 1
+    if cells < width then
+      suffix, used = " " .. sort, cells
+    end
+  end
+  if self:_is_col_filtered(actual) then
+    local cells = vim.api.nvim_strwidth(glyphs.filter) + 1
+    if used + cells < width then
+      suffix, used = suffix .. " " .. glyphs.filter, used + cells
+    end
+  end
+  return suffix, used
+end
+
 function TableView:render()
   local ws = self.session.workspace
   if not ws or not ws.buf or not vim.api.nvim_buf_is_valid(ws.buf) then
@@ -552,41 +591,35 @@ function TableView:render()
     return byte_pos + #glyph + 1
   end
 
-  -- Line 0: Contextual Title Bar
-  local left_title = " Specio / " .. (self.session.name or "Untitled")
-  local right_parts = {}
-  if self.session.stale then
-    table.insert(right_parts, g.stale)
-  end
-  if self.loading_message then
-    table.insert(right_parts, self.loading_message)
-  end
-  table.insert(right_parts, "TABLE")
-  local right_badge = table.concat(right_parts, "  ") .. " "
-
-  local left_w = vim.api.nvim_strwidth(left_title)
-  local right_w = vim.api.nvim_strwidth(right_badge)
-  if left_w + right_w + 2 > win_w then
-    left_title = text.truncate_display(left_title, math.max(10, win_w - right_w - 2), g.ellipsis)
-    left_w = vim.api.nvim_strwidth(left_title)
-  end
-  local title_gap = string.rep(" ", math.max(1, win_w - left_w - right_w))
-  local title_line = left_title .. title_gap .. right_badge
-  table.insert(lines, title_line)
-  add_mark(0, 0, #left_title, "SpecioTitle", 110)
-  if self.session.stale then
-    local stale_start = #left_title + #title_gap
-    add_mark(0, stale_start, stale_start + #g.stale, "SpecioStale", 120)
-  end
-  local badge_start = #title_line - #"TABLE "
-  add_mark(0, badge_start, #title_line, "SpecioBadge", 120)
-
-  -- Line 1: Top separator rule
+  chrome.header(lines, add_mark, self.session, "table", self.loading_message, win_w, g)
   local rule_line = text.rule(g.rule, win_w)
-  table.insert(lines, rule_line)
-  add_mark(1, 0, #rule_line, "SpecioSeparator", 100)
 
-  -- Lines 2..3: Frozen column headers
+  if self:_has_operations() then
+    local operations = {}
+    local filter_count = #(self.session.active_filters and self.session.active_filters.filters or {})
+    if filter_count > 0 then
+      local label = string.format("%s %d filter%s", g.filter, filter_count, filter_count == 1 and "" or "s")
+      operations[#operations + 1] = { label, "SpecioFilter" }
+    end
+    local sort_labels = {}
+    for _, sort in ipairs(self.session.active_sort or {}) do
+      local col = meta.columns[sort.column + 1]
+      local direction = sort.direction == "desc" and g.sort_desc or g.sort_asc
+      sort_labels[#sort_labels + 1] = direction .. " " .. (col and col.name or tostring(sort.column + 1))
+    end
+    if #sort_labels > 0 then
+      operations[#operations + 1] = { table.concat(sort_labels, ", "), "SpecioSort" }
+    end
+    if self.search_query then
+      local query = self.search_query.query or ""
+      operations[#operations + 1] = {
+        string.format("%s %s (%d/%d%s)", icons.get("search"), query, self.current_match_idx or 0,
+          self.search_total, self.search_truncated and "+" or ""), "SpecioMatch",
+      }
+    end
+    chrome.status(lines, add_mark, operations, win_w, g)
+  end
+
   if cfg.table.freeze_header then
     local hdr_parts = {}
     local hdr_line_idx = #lines
@@ -607,35 +640,40 @@ function TableView:render()
         byte_pos = push_gap(hdr_parts, hdr_line_idx, byte_pos, idx - 1)
       end
       local name = (col.schema and col.schema.name) or ("col_" .. (col.actual_idx + 1))
-      local suffix = ""
-      local sort_ind = self:_sort_indicator_for(col.actual_idx, g)
-      if sort_ind then
-        suffix = suffix .. " " .. sort_ind
+      local suffix, used = self:_header_suffix(col.actual_idx, g, col.width)
+      local available = col.width - used
+      local prefix = column_type_prefix(cfg, col.schema)
+      local prefix_width = vim.api.nvim_strwidth(prefix)
+      local name_width = vim.api.nvim_strwidth(name)
+      -- Give the name enough room to stay identifiable before displaying its icon.
+      if available - prefix_width < math.min(name_width, cfg.table.min_column_width) then
+        prefix, prefix_width = "", 0
       end
-      if self:_is_col_filtered(col.actual_idx) then
-        suffix = suffix .. " " .. g.filter
-      end
-      local align = (col.schema and (col.schema.inferred_type == "integer" or col.schema.inferred_type == "float"))
-          and "right"
-        or "left"
-      local label = name .. suffix
+      local kind = col.schema and col.schema.inferred_type
+      local align = (kind == "integer" or kind == "float") and "right" or "left"
+      local label = prefix .. text.truncate_display(name, available - prefix_width, g.ellipsis) .. suffix
       local fitted = text.fit_cell(label, col.width, align, g.ellipsis, false)
       table.insert(hdr_parts, fitted)
       local hl = (col.vis_idx == self.cursor_vis_col) and "SpecioHeaderActive" or "SpecioHeader"
       add_mark(hdr_line_idx, byte_pos, byte_pos + #fitted, hl, 115)
+      if prefix ~= "" then
+        local icon_start = byte_pos + (align == "right" and (#fitted - #label) or 0)
+        add_mark(hdr_line_idx, icon_start, icon_start + #prefix - 1, "SpecioColumnType", 116)
+      end
       byte_pos = byte_pos + #fitted
     end
 
     -- Overflow indicator when hidden columns exist to the right
     if #shown_cols > 0 and shown_cols[#shown_cols].vis_idx < #vis_cols - 1 then
       local ind = " " .. g.more_right
-      table.insert(hdr_parts, ind)
-      add_mark(hdr_line_idx, byte_pos, byte_pos + #ind, "SpecioStatus", 110)
+      if vim.api.nvim_strwidth(table.concat(hdr_parts) .. ind) <= win_w then
+        table.insert(hdr_parts, ind)
+        add_mark(hdr_line_idx, byte_pos, byte_pos + #ind, "SpecioStatus", 110)
+      end
     end
 
-    table.insert(lines, table.concat(hdr_parts))
-    table.insert(lines, rule_line)
-    add_mark(#lines - 1, 0, #rule_line, "SpecioSeparator", 100)
+    lines[#lines + 1] = text.fit_cell(table.concat(hdr_parts), win_w, "left", g.ellipsis, false)
+    add_mark(hdr_line_idx, 0, #lines[#lines], "SpecioColumnBar", 85)
   end
 
   -- Body rows (virtualized to exact `body_h` lines!)
@@ -647,7 +685,7 @@ function TableView:render()
   if self.error_message then
     table.insert(lines, " Error: " .. self.error_message)
     add_mark(#lines - 1, 0, #lines[#lines], "SpecioError", 130)
-    table.insert(lines, " Press `r` to retry, `R` to open Raw view, or `q` to close.")
+    table.insert(lines, " Refresh the source or open Raw view from Specio Actions.")
     add_mark(#lines - 1, 0, #lines[#lines], "SpecioStatus", 110)
     for _ = 3, body_h do
       table.insert(lines, "")
@@ -768,8 +806,8 @@ function TableView:render()
                 add_mark(line_idx, cell_end - #g.ellipsis, cell_end, "SpecioTruncated", 115)
               end
               if match_idx then
-                local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
-                add_mark(line_idx, cell_start, cell_end, mhl, 130)
+                local current = match_idx == self.current_match_idx
+                add_mark(line_idx, cell_start, cell_end, current and "SpecioMatchCurrent" or "SpecioMatch", current and 155 or 130)
               end
               if in_sel then
                 add_mark(line_idx, cell_start, cell_end, "SpecioSelection", 140)
@@ -795,7 +833,7 @@ function TableView:render()
   end
 
   -- Footer: separator + status + contextual hints
-  if cfg.ui.show_status or cfg.ui.show_help then
+  if cfg.ui.show_status or chrome.show_hints() then
     table.insert(lines, rule_line)
     add_mark(#lines - 1, 0, #rule_line, "SpecioSeparator", 100)
 
@@ -839,34 +877,6 @@ function TableView:render()
         table.insert(parts, string.format("%d columns", #vis_cols))
       end
 
-      local filter_count = (self.session.active_filters and #(self.session.active_filters.filters or {})) or 0
-      if filter_count > 0 then
-        local comb = (self.session.active_filters.combinator or "and"):upper()
-        table.insert(parts, string.format("Filters: %d (%s)", filter_count, comb))
-      else
-        table.insert(parts, "No filters")
-      end
-
-      local sort_count = #(self.session.active_sort or {})
-      if sort_count > 0 then
-        local sort_labels = {}
-        for _, sk in ipairs(self.session.active_sort) do
-          local cname = (meta.columns[sk.column + 1] and meta.columns[sk.column + 1].name) or tostring(sk.column + 1)
-          table.insert(sort_labels, cname .. (sk.direction == "desc" and g.sort_desc or g.sort_asc))
-        end
-        table.insert(parts, "Sort: " .. table.concat(sort_labels, ", "))
-      end
-
-      if self.search_query then
-        local m_str = string.format(
-          "Match %d/%d%s",
-          self.current_match_idx or 0,
-          self.search_total,
-          self.search_truncated and "+" or ""
-        )
-        table.insert(parts, m_str)
-      end
-
       if sel then
         table.insert(
           parts,
@@ -874,47 +884,14 @@ function TableView:render()
         )
       end
 
-      local status_line = " " .. table.concat(parts, g.sep)
-      table.insert(lines, status_line)
-      add_mark(#lines - 1, 0, #status_line, "SpecioStatus", 110)
+      parts[1] = { parts[1], "SpecioText" }
+      parts[2] = { parts[2], "SpecioBreadcrumb" }
+      parts[#parts + 1] = "Read-only"
+      chrome.status(lines, add_mark, parts, win_w, g)
     end
 
-    if cfg.ui.show_help then
-      local km = cfg.keymaps
-      local hints = {
-        { km.search, "Search" },
-        { km.filter, "Filter" },
-        { km.sort, "Sort" },
-        { "Enter", "Inspect" },
-        { km.select, "Select" },
-        { km.yank, "Copy" },
-        { km.goto_source, "Source" },
-      }
-      if vim.tbl_contains(self.session.available_views, "tree") then
-        table.insert(hints, { "T", "Tree" })
-      end
-      if vim.tbl_contains(self.session.available_views, "workbook") then
-        table.insert(hints, { "W", "Workbook" })
-      end
-      table.insert(hints, { km.help, "Help" })
-      local hparts = { " " }
-      local hline_idx = #lines
-      local bpos = 1
-      for idx, item in ipairs(hints) do
-        if idx > 1 then
-          table.insert(hparts, "  ")
-          bpos = bpos + 2
-        end
-        local k = item[1]
-        local d = " " .. item[2]
-        table.insert(hparts, k)
-        add_mark(hline_idx, bpos, bpos + #k, "SpecioHintKey", 110)
-        bpos = bpos + #k
-        table.insert(hparts, d)
-        add_mark(hline_idx, bpos, bpos + #d, "SpecioHintDesc", 110)
-        bpos = bpos + #d
-      end
-      table.insert(lines, table.concat(hparts))
+    if chrome.show_hints() then
+      chrome.footer(lines, add_mark, "table", self, win_w, g)
     end
   end
 
@@ -1023,7 +1000,7 @@ function TableView:prompt_goto_row()
     vim.notify("Specio: table has no rows", vim.log.levels.INFO)
     return
   end
-  vim.ui.input({
+  modal.input({
     prompt = string.format("Go to row (1..%s): ", text.format_int(total)),
   }, function(input)
     if not input or vim.trim(input) == "" then
@@ -1059,9 +1036,13 @@ function TableView:autofit(all)
   end
   local meta = self.session.table_meta or { columns = {} }
   local widest = {}
+  local glyphs = text.glyphs(cfg.ui.icons)
   for _, actual in ipairs(targets) do
     local schema = meta.columns[actual + 1]
-    widest[actual] = vim.api.nvim_strwidth((schema and schema.name) or ("col_" .. (actual + 1)))
+    local name = (schema and schema.name) or ("col_" .. (actual + 1))
+    local prefix = column_type_prefix(cfg, schema)
+    local _, used = self:_header_suffix(actual, glyphs, 120)
+    widest[actual] = vim.api.nvim_strwidth(prefix .. name) + (cfg.table.freeze_header and used or 0)
   end
   local seen = 0
   for _, page in pairs(self.pages.pages) do
@@ -1610,7 +1591,6 @@ function TableView:bind_keymaps()
   end
 
   local buf = ws.buf
-  local km = cfg.keymaps
   local function map(lhs, rhs, desc)
     if type(lhs) == "string" and lhs ~= "" then
       vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
@@ -1654,62 +1634,7 @@ function TableView:bind_keymaps()
   map("<C-u>", function() self:scroll_page(-0.5) end, "Specio: half page up")
   map("<C-f>", function() self:scroll_page(1.0) end, "Specio: full page down")
   map("<C-b>", function() self:scroll_page(-1.0) end, "Specio: full page up")
-  map(km.goto_row, function() self:prompt_goto_row() end, "Specio: jump to row")
-
-  -- Interactive exploration actions
-  map(km.inspect, function() self:inspect_current_cell() end, "Specio: inspect cell")
-  map(km.search, function() picker.open_search_prompt(self) end, "Specio: search")
-  map(km.next_match, function() self:next_match(1) end, "Specio: next match")
-  map(km.prev_match, function() self:next_match(-1) end, "Specio: previous match")
-  map(km.filter, function() picker.open_filter_builder(self) end, "Specio: filter builder")
-  map(km.clear_filters, function() self:set_filters({ combinator = "and", filters = {} }) end, "Specio: clear filters")
-  map(km.sort, function() picker.open_sort_builder(self) end, "Specio: sort options")
-  map(km.clear_sort, function() self:set_sort({}) end, "Specio: reset sort")
-  map(km.select, function() self:toggle_selection() end, "Specio: toggle range selection")
-  map("<Esc>", function()
-    if self.selection then
-      self:clear_selection()
-    elseif self.search_query then
-      self:clear_search()
-      self:render()
-    end
-  end, "Specio: clear selection/search")
-  map(km.yank, function() self:yank_selection() end, "Specio: copy cell or range")
-  map(km.export, function() picker.open_export_builder(self) end, "Specio: export")
-  map(km.columns, function() picker.open_column_manager(self) end, "Specio: column controls")
-  map(km.resize_wider, function() self:resize_current_column(4) end, "Specio: widen column")
-  map(km.resize_narrower, function() self:resize_current_column(-4) end, "Specio: narrow column")
-  map(km.autofit, function() self:autofit(false) end, "Specio: fit column to its text")
-  map(km.autofit_all, function() self:autofit(true) end, "Specio: fit columns on screen")
-  map(km.goto_source, function() self:goto_source() end, "Specio: jump to source")
-  map(km.tree, function()
-    local ok, reason = self.session:switch_view("tree")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio: tree view")
-  map("W", function()
-    local ok, reason = self.session:switch_view("workbook")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio: workbook view")
-  map("E", function()
-    local ok, reason = self.session:switch_view("events")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio: event stream view")
-  map(km.raw, function()
-    local ok, reason = self.session:switch_view("raw")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio: raw view")
-  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio: switch workspace")
-  map(km.refresh, function() self.session:refresh() end, "Specio: refresh")
-  map(km.help, function() help_ui.open("table") end, "Specio: help")
-  map(km.close, function() self.session:close() end, "Specio: close")
+  actions.bind(action_context.for_view(self.session, "table", self))
 end
 
 return M

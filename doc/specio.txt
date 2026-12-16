@@ -71,15 +71,19 @@ Supported formats:
                                                               *:Specio-switch*
 :Specio switch [query]      Pick an open workspace (|specio-workspaces|).
                             A query matching one workspace jumps to it.
-:Specio goto [n|ref]        Jump to row/line `n` or Excel cell (e.g. `D5`).
+:Specio actions             Open the action palette (|specio-actions|).
+:Specio goto [n|ref]         Jump to row/line `n` or Excel cell (e.g. `D5`).
 :Specio table               Switch the active workspace to Table view.
 :Specio tree                Switch the active workspace to Tree view.
 :Specio workbook            Switch the active workspace to Workbook view.
 :Specio events              Switch the active workspace to Event Stream view.
+:Specio analytics           Open Log Analytics (|specio-log-analytics|).
+:Specio chart [type]        Show the log dashboard or a specific chart type.
 :Specio raw                 Switch the active workspace to Raw view.
 :Specio refresh             Re-read the active source from disk.
-:Specio close [all]         Close the current workspace (or all) and
-                            release its backend session.
+:Specio close               Close the current workspace and release its
+                            backend session.
+:Specio close all           Close every workspace and release its session.
                                                              *:Specio-install*
 :Specio install [tag|latest]
                             Download, SHA-256 verify, and install the prebuilt
@@ -125,12 +129,22 @@ and |:Specio-reset-view| undoes them all):
 
 Planned commands (return clear status messages until implemented):
 :Specio profile             Column statistical profiling.
-:Specio chart               Terminal-native charts.
 
 ==============================================================================
 4. KEYMAPS                                                    *specio-keymaps*
 
-All keymaps are buffer-local and configurable via `setup({ keymaps = ... })`.
+Specio keymaps are buffer-local. Use `setup({ keymaps = ... })` to change
+action shortcuts.
+
+                                                               *specio-actions*
+Press `?` in any Specio view or inspector, or run `:Specio actions` from any
+buffer. Start typing an action name, alias, or keyword. Use Up/Down to select
+a result, Enter to execute, or Escape to return to the originating window.
+With mouse input enabled, click a result to select it or double-click to run
+it. Select "Keyboard reference" to see the shortcuts for the current view.
+The `keymaps.help` option sets the local key for the palette. Specio uses
+the same native dialogs for its choices and text prompts. Tab and Shift+Tab
+complete file paths.
 
 Table View:
   `h`, `j`, `k`, `l`        Navigate cells and scroll virtualized viewport
@@ -152,7 +166,7 @@ Table View:
   `R`                       Switch to Raw view
   `r`                       Refresh source from disk
   `gw`                      Switch Specio workspace
-  `?`                       Contextual help popup
+  `?`                       Action palette
   `q`                       Close workspace
 
 Workbook View:
@@ -178,12 +192,40 @@ Workbook View:
   `zh`                      Show or hide hidden rows and columns
   `zw`                      Toggle wrapping
   `gw`                      Switch Specio workspace
-  `r`, `q`, `?`             Refresh, close, help
+  `r`, `q`, `?`             Refresh, close, actions
 
 Copying, searching, exporting and inspecting use the cells' values, never
 what the screen shows: text overflowing into a neighbour belongs to its own
 cell, a merged region's value to its top-left cell, and a selection over
 hidden rows or columns includes them (the status line says how many).
+
+Log Analytics                                               *specio-log-analytics*
+
+Press `A` in Event Stream, or use `:Specio analytics`. Log and JSONL
+workspaces support event volume, severity timelines, numeric time series and
+histograms, field frequency, error ranking, and an activity heatmap.
+Use `:Specio chart` with `overview`, `volume`, `severity`, `metric`,
+`histogram`, `fields`, `heatmap`, or `errors` to open a chart directly.
+
+  `h` / `l`, `j` / `k`      Move between buckets or rows
+  `v`                     Anchor a range of time buckets
+  `P`                     Toggle the selected time range's event preview
+  `<CR>`                   Show the matching events in Event Stream
+  `<Esc>` in Event Stream   After drilling, return to the chart with its
+                            previous filter and selection
+  `E`                     Return to Event Stream
+  `f` / `F`               Edit or clear shared event filters
+  `t` / `i`               Choose a time range or aggregation interval
+  `<Space>`                Start, pause, or resume live follow
+  `m`                     Change the statistic for a numeric series
+  `p`                     Group similar error messages by masking numbers
+  `e`                     Export chart data as JSON
+  `?`                     Open actions
+
+Dated timestamps are normalized to UTC. If only clock times are available,
+the charts group by time of day. Events without comparable timestamps still
+appear in severity counts and rankings. Histogram counts and quantiles use
+bounded numeric samples, and large rankings can show estimated counts.
 
 ==============================================================================
 5. CONFIGURATION                                               *specio-config*
@@ -201,8 +243,8 @@ override defaults:
      },
      ui = {
        layout = "current",  -- "current" | "tab" | "split" | "vsplit" | "float"
-       picker = "auto",     -- "auto" | "native" | "snacks" | "telescope"
-       icons = true,
+       icons = true,        -- set false for ASCII glyphs
+       icon_style = "unicode", -- "unicode" | "nerd" | "ascii"
        show_help = true,
        show_status = true,
        border = "rounded",
@@ -297,8 +339,8 @@ locale month and day names in workbook dates follow.
 ==============================================================================
 8. HIGHLIGHT GROUPS                                        *specio-highlights*
 
-Specio links all `Specio*` highlight groups to standard Neovim groups with
-`default = true` so your active light or dark colorscheme is respected:
+Specio highlight groups link to or derive attributes from the active
+colorscheme. The default definitions can be overridden in your configuration.
 
   `SpecioTitle`            `SpecioBadge`           `SpecioSeparator`
   `SpecioKey`              `SpecioHeader`          `SpecioHeaderActive`
@@ -315,7 +357,11 @@ Specio links all `Specio*` highlight groups to standard Neovim groups with
   `SpecioLoading`          `SpecioLiveBadge`       `SpecioEventMessage`
   `SpecioLevelTrace`       `SpecioLevelDebug`      `SpecioLevelInfo`
   `SpecioLevelWarn`        `SpecioLevelError`      `SpecioLevelFatal`
-  `SpecioLevelUnknown`
+  `SpecioLevelUnknown`     `SpecioTypeTrue`        `SpecioTypeFalse`
+  `SpecioSurface`          `SpecioFloatBorder`     `SpecioText`
+  `SpecioChrome`           `SpecioChromeInactive`  `SpecioColumnBar`
+  `SpecioActionInput`      `SpecioActionSelected`  `SpecioBreadcrumb`
+  `SpecioFilter`           `SpecioSort`            `SpecioIndent`
 
 Workbook and grid chrome (viewer elements, never document formatting):
 
@@ -461,7 +507,8 @@ viewer overrides. Return to it the same way, or with |:Specio-switch| / `gw`.
 - Workspaces last for the current Neovim session only.
 
 The switcher shows filename, path (only when names collide), format, view
-and whether the workspace is hidden or stale. `ui.picker = "auto"` uses
-Snacks or Telescope when installed and |vim.ui.select()| otherwise.
+and whether the workspace is hidden or stale. The workspace selector uses
+Specio's native dialog. Ctrl-X, Ctrl-V, and Ctrl-T open the selection in a
+split, vertical split, or tab. Ctrl-D closes the selected workspace.
 
 vim:tw=78:ts=8:ft=help:norl:

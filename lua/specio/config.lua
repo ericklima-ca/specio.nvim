@@ -13,8 +13,9 @@ M.defaults = {
 
   ui = {
     layout = "current", -- "current" | "tab" | "split" | "vsplit" | "float"
-    picker = "auto", -- "auto" | "native" | "snacks" | "telescope"
+    picker = "native", -- Compatibility with earlier configurations
     icons = true,
+    icon_style = "unicode", -- "unicode" | "nerd" | "ascii"; icons = false also uses ASCII
     show_help = true,
     show_status = true,
     border = "rounded",
@@ -94,11 +95,13 @@ M.defaults = {
     clear_filters = "F",
     clear_sort = "S",
     workspaces = "gw",
+    analytics = "A",
   },
 }
 
 local VALID_LOG_LEVELS = { trace = true, debug = true, info = true, warn = true, error = true }
 local VALID_LAYOUTS = { tab = true, current = true, split = true, vsplit = true, float = true }
+local VALID_ICON_STYLES = { unicode = true, nerd = true, ascii = true }
 local VALID_PICKERS = { auto = true, native = true, snacks = true, telescope = true }
 local VALID_WORKBOOK_VIEWS = { spreadsheet = true, dataset = true }
 local VALID_PRESENTATIONS = { source = true, compact = true, semantic = true }
@@ -159,6 +162,9 @@ function M.validate_and_merge(opts)
   end
   if type(merged.ui.icons) ~= "boolean" then
     error("specio.setup: ui.icons must be a boolean", 2)
+  end
+  if not VALID_ICON_STYLES[merged.ui.icon_style] then
+    error("specio.setup: ui.icon_style must be unicode, nerd, or ascii", 2)
   end
   if type(merged.ui.show_help) ~= "boolean" then
     error("specio.setup: ui.show_help must be a boolean", 2)

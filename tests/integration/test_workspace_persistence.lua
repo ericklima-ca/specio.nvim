@@ -438,27 +438,20 @@ h.describe("Workspace persistence, first-class buffers, switcher, and lifecycle"
     h.assert.eq(sa:is_visible(), true)
     h.assert.eq(sb:is_visible(), false)
 
-    -- Native `vim.ui.select` switcher displays disambiguation paths and focuses chosen workspace!
-    local saved_select = vim.ui.select
-    local captured_items = nil
-    vim.ui.select = function(items, _opts, on_choice)
-      captured_items = items
-      for _, it in ipairs(items) do
-        if it.session == sb then
-          on_choice(it)
-          return
-        end
-      end
-      on_choice(nil)
-    end
-    config.setup({ ui = { picker = "native" } })
     specio.switch()
-    vim.ui.select = saved_select
-
-    h.assert.truthy(captured_items ~= nil and #captured_items == 2)
-    h.assert.truthy(captured_items[1].disambiguation ~= nil)
-    h.assert.truthy(captured_items[2].disambiguation ~= nil)
-    h.assert.eq(vim.api.nvim_get_current_buf(), sb.buf)
+    h.assert.eq(vim.bo.filetype, "specio_modal_query")
+    local shown
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local buf = vim.api.nvim_win_get_buf(win)
+      if vim.bo[buf].filetype == "specio_modal" then
+        shown = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+      end
+    end
+    h.assert.matches(shown, "report%.csv[^\n]+alpha")
+    h.assert.matches(shown, "report%.csv[^\n]+beta")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "beta" })
+    vim.fn.maparg("<CR>", "i", false, true).callback()
+    h.assert.truthy(vim.wait(1000, function() return vim.api.nvim_get_current_buf() == sb.buf end, 5))
     h.assert.eq(sb:is_visible(), true)
 
     specio.close({ all = true })

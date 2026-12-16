@@ -2,17 +2,20 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use regex::{Regex, RegexBuilder};
 
 use crate::errors::{Result, SpecioError};
 use crate::models::events::{
     EventDto, EventFilterSpec, EventIndexEntry, EventInspection, EventSearchMatch, EventSearchMode,
-    EventSearchOutcome, EventsMetadata, FileIdentity, FollowUpdate, LogSeverity, ParsedLogLine,
-    SeverityCounts,
+    EventSearchOutcome, EventTime, EventsMetadata, FileIdentity, FollowUpdate, LogSeverity,
+    ParsedLogLine, SeverityCounts,
 };
 use crate::models::{sanitize_multiline, sanitize_single_line, Diagnostic, SourceLocation};
+use crate::operations::analytics::{
+    hour_of, matches_facet, matches_numeric, AnalyticsCache, AnalyticsOptions, AnalyticsResult,
+};
 use crate::sessions::cancel::CancelToken;
 use crate::sources::DataSource;
 
@@ -27,7 +30,7 @@ const REGEX_DFA_LIMIT: usize = 2 << 20;
 
 /// Byte-offset indexed event stream supporting static logs, multiline stack traces,
 /// JSON/standard/syslog/logfmt/plain-text parsing, and incremental live follow with rotation detection.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct EventStream {
     pub source: DataSource,
     pub entries: Vec<EventIndexEntry>,
@@ -40,6 +43,8 @@ pub struct EventStream {
     pub file_identity: Option<FileIdentity>,
     pub diagnostics: Vec<Diagnostic>,
     pub notice: Option<String>,
+    structured_fields: bool,
+    analytics: Mutex<Option<AnalyticsCache>>,
 }
 
 impl EventStream {
@@ -58,6 +63,8 @@ impl EventStream {
             file_identity,
             diagnostics: Vec::new(),
             notice: None,
+            structured_fields: false,
+            analytics: Mutex::new(None),
         };
 
         stream.index_from_offset(0, false, cancel, &mut on_progress)?;
@@ -75,13 +82,13 @@ impl EventStream {
         let Some(cur_id) = read_file_identity(&path) else {
             let notice =
                 "Log file was removed or is temporarily unavailable (waiting for rotation)";
+            if self.notice.as_deref() == Some(notice) {
+                return Ok(FollowUpdate::default());
+            }
             self.notice = Some(notice.to_string());
             return Ok(FollowUpdate {
-                new_events: 0,
-                updated_last_event: false,
-                rotated_or_truncated: true,
                 notice: Some(notice.to_string()),
-                diagnostics: Vec::new(),
+                ..FollowUpdate::default()
             });
         };
 
@@ -102,6 +109,8 @@ impl EventStream {
                 "Log file truncated; reloaded from beginning"
             };
             self.entries.clear();
+            self.structured_fields = false;
+            *self.analytics.get_mut().expect("analytics lock poisoned") = None;
             self.counts = SeverityCounts::default();
             self.indexed_end_byte = 0;
             self.next_line_number = 1;
@@ -238,6 +247,7 @@ impl EventStream {
 
             let idx = self.entries.len() as u64;
             self.counts.inc(parsed.severity);
+            self.structured_fields |= !parsed.fields.is_empty();
             self.entries.push(EventIndexEntry {
                 event_index: idx,
                 byte_offset: line_start,
@@ -245,6 +255,7 @@ impl EventStream {
                 start_line: line_num,
                 line_count: 1,
                 severity: parsed.severity,
+                time: parsed.time,
             });
             added_events += 1;
             self.indexed_end_byte = cursor;
@@ -306,6 +317,59 @@ impl EventStream {
         }
         buf.truncate(total);
         Ok(buf)
+    }
+
+    pub(crate) fn has_structured_fields(&self) -> bool {
+        self.structured_fields
+    }
+
+    pub(crate) fn analytics_line(
+        &self,
+        reader: &mut crate::sources::SourceReader,
+        entry: EventIndexEntry,
+        bytes: &mut Vec<u8>,
+    ) -> Result<ParsedLogLine> {
+        bytes.clear();
+        reader
+            .seek(SeekFrom::Start(entry.byte_offset))
+            .map_err(|e| SpecioError::from_io(e, self.source.name()))?;
+        reader
+            .take(entry.byte_len.min(64 * 1024))
+            .read_to_end(bytes)
+            .map_err(|e| SpecioError::from_io(e, self.source.name()))?;
+        let first = bytes.split(|&b| b == b'\n').next().unwrap_or_default();
+        let first = first.strip_prefix(b"\xef\xbb\xbf").unwrap_or(first);
+        Ok(parse_log_line(&String::from_utf8_lossy(first)))
+    }
+
+    pub fn analytics(
+        &self,
+        options: AnalyticsOptions,
+        filter: &EventFilterSpec,
+        indices: Option<&[usize]>,
+        cancel: &CancelToken,
+    ) -> Result<AnalyticsResult> {
+        let options = options.normalize();
+        if options
+            .field
+            .iter()
+            .chain(options.metric.iter())
+            .any(|field| field.len() > 256)
+        {
+            return Err(SpecioError::InvalidRequest(
+                "analytic field name exceeds 256 bytes".into(),
+            ));
+        }
+        let mut cache = self.analytics.lock().expect("analytics lock poisoned");
+        if cache
+            .as_ref()
+            .is_none_or(|last| !last.matches(&options, filter, indices, self.entries.len()))
+        {
+            *cache = Some(AnalyticsCache::new(options, filter.clone()));
+        }
+        let agg = cache.as_mut().expect("analytics cache populated");
+        agg.update(self, indices, cancel)?;
+        Ok(agg.result())
     }
 
     pub fn viewport(
@@ -456,22 +520,31 @@ impl EventStream {
         };
         let needle_lower = query_str.to_lowercase();
 
-        // Severity-only filter operates purely on the compact in-memory index (zero disk I/O!).
-        if !has_query {
-            let mut out = Vec::new();
-            for (idx, entry) in self.entries[start_idx..end_idx].iter().enumerate() {
-                let real_idx = start_idx + idx;
-                if real_idx.is_multiple_of(CANCEL_CHECK_INTERVAL) && cancel.is_cancelled() {
-                    return Err(SpecioError::Cancelled);
-                }
-                if spec.severities.contains(&entry.severity) {
-                    out.push(real_idx);
-                }
-            }
-            return Ok(out);
+        if spec.facets.len() > 16 || spec.numeric.len() > 16 {
+            return Err(SpecioError::InvalidFilter("too many chart filters".into()));
         }
-
-        let mut reader = self.source.open_reader()?;
+        if spec
+            .time_range
+            .as_ref()
+            .is_some_and(|range| range.start >= range.end)
+            || spec
+                .hour
+                .as_ref()
+                .is_some_and(|hour| hour.hour > 23 || hour.weekday.is_some_and(|day| day > 6))
+            || spec
+                .numeric
+                .iter()
+                .any(|n| !n.min.is_finite() || !n.max.is_finite() || n.min > n.max)
+        {
+            return Err(SpecioError::InvalidFilter(
+                "invalid chart filter range".into(),
+            ));
+        }
+        let needs_fields = !spec.facets.is_empty() || !spec.numeric.is_empty();
+        let mut reader = (has_query || needs_fields)
+            .then(|| self.source.open_reader())
+            .transpose()?;
+        let mut line = Vec::new();
         let mut out = Vec::new();
         for (idx, &entry) in self.entries[start_idx..end_idx].iter().enumerate() {
             let real_idx = start_idx + idx;
@@ -481,21 +554,47 @@ impl EventStream {
             if !spec.severities.is_empty() && !spec.severities.contains(&entry.severity) {
                 continue;
             }
-            let raw = self.read_raw_event_bytes(&mut reader, entry)?;
-            let text = String::from_utf8_lossy(&raw);
-            let hit = match &regex {
-                Some(re) => re.is_match(&text),
-                None => {
-                    if spec.case_sensitive {
-                        text.contains(query_str)
-                    } else {
-                        text.to_lowercase().contains(&needle_lower)
+            if let Some(range) = &spec.time_range {
+                if !entry.time.is_some_and(|time| range.contains(time)) {
+                    continue;
+                }
+            }
+            if let Some(hour) = &spec.hour {
+                if !entry.time.is_some_and(|time| {
+                    time.basis == hour.basis && hour_of(time) == Some((hour.weekday, hour.hour))
+                }) {
+                    continue;
+                }
+            }
+            if let Some(reader) = reader.as_mut() {
+                if has_query {
+                    let bytes = self.read_raw_event_bytes(reader, entry)?;
+                    let text = String::from_utf8_lossy(&bytes);
+                    let hit = match &regex {
+                        Some(re) => re.is_match(&text),
+                        None if spec.case_sensitive => text.contains(query_str),
+                        None => text.to_lowercase().contains(&needle_lower),
+                    };
+                    if !hit {
+                        continue;
                     }
                 }
-            };
-            if hit {
-                out.push(real_idx);
+                if needs_fields {
+                    let parsed = self.analytics_line(reader, entry, &mut line)?;
+                    if !spec
+                        .facets
+                        .iter()
+                        .all(|facet| matches_facet(facet, entry, &parsed))
+                        || !spec
+                            .numeric
+                            .iter()
+                            .all(|range| matches_numeric(range, &parsed))
+                    {
+                        continue;
+                    }
+                }
             }
+            out.push(real_idx);
         }
 
         Ok(out)
@@ -671,7 +770,7 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
                         "timestamp" | "ts" | "time" | "@timestamp" | "datetime"
                     )
                 {
-                    timestamp = Some(compact_timestamp(&val_str));
+                    timestamp = Some(val_str.clone());
                 } else if severity == LogSeverity::Unknown
                     && matches!(
                         kl.as_str(),
@@ -690,7 +789,8 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
 
             let msg_text = message.unwrap_or_else(|| trimmed.to_string());
             return ParsedLogLine {
-                timestamp,
+                time: timestamp.as_deref().and_then(EventTime::parse),
+                timestamp: timestamp.as_deref().map(compact_timestamp),
                 severity,
                 message: msg_text,
                 fields,
@@ -718,7 +818,7 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
     });
 
     if let Some(caps) = re_iso.captures(trimmed) {
-        let ts = caps.name("ts").map(|m| compact_timestamp(m.as_str()));
+        let ts = caps.name("ts").map(|m| m.as_str());
         let mut sev = caps
             .name("lvl")
             .map(|m| parse_severity_token(m.as_str()))
@@ -737,7 +837,8 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
             }
         }
         return ParsedLogLine {
-            timestamp: ts,
+            time: ts.and_then(EventTime::parse),
+            timestamp: ts.map(compact_timestamp),
             severity: sev,
             message: if msg.is_empty() {
                 trimmed.to_string()
@@ -769,6 +870,7 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
         }
         return ParsedLogLine {
             timestamp: ts,
+            time: None,
             severity: sev,
             message: msg,
             fields,
@@ -781,6 +883,7 @@ pub fn parse_log_line(line: &str) -> ParsedLogLine {
         .unwrap_or_else(|| (LogSeverity::Unknown, trimmed.to_string()));
     ParsedLogLine {
         timestamp: None,
+        time: None,
         severity: sev,
         message: msg,
         fields: BTreeMap::new(),
@@ -843,7 +946,7 @@ fn parse_logfmt(line: &str) -> Option<ParsedLogLine> {
 
         pairs += 1;
         match key.to_ascii_lowercase().as_str() {
-            "time" | "ts" | "timestamp" => timestamp = Some(compact_timestamp(&val)),
+            "time" | "ts" | "timestamp" => timestamp = Some(val),
             "level" | "lvl" | "severity" => severity = parse_severity_token(&val),
             "msg" | "message" => message = Some(val),
             _ => {
@@ -856,7 +959,8 @@ fn parse_logfmt(line: &str) -> Option<ParsedLogLine> {
         return None;
     }
     Some(ParsedLogLine {
-        timestamp,
+        time: timestamp.as_deref().and_then(EventTime::parse),
+        timestamp: timestamp.as_deref().map(compact_timestamp),
         severity,
         message: message.unwrap_or_else(|| line.to_string()),
         fields,

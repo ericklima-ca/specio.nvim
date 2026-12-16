@@ -1,71 +1,76 @@
 editor 40x16  window 40x13
 -- lines --
-  1| Specio / inventory.csv          TABLE |
-  2|───────────────────────────────────────|
-  3|   #  Category      Stock    Price ▶|
-  4|───────────────────────────────────────|
-  5|   1  Electronics     120  1299.99|
-  6|   2  Electronics      84   349.50|
-  7|   3  Accessories     210    89.00|
-  8|   4  Accessories       0    39.95|
-  9|   5  Accessories      45   149.00|
- 10|   6  Audio            15    59.00|
+  1| ▦ SPECIO  inventory.csv    CSV  TABLE |
+  2|   #  ᴀ Category   # Stock  ½ Price ▶  |
+  3|   1  Electronics      120  1299.99|
+  4|   2  Electronics       84   349.50|
+  5|   3  Accessories      210    89.00|
+  6|   4  Accessories        0    39.95|
+  7|   5  Accessories       45   149.00|
+  8|   6  Audio             15    59.00|
+  9|   7  Accessories      300    24.50|
+ 10||
  11|───────────────────────────────────────|
- 12| Row 1 / 7 · Col 3/8 (Category:string) · No filters|
- 13| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+ 12| Row 1 / 7 · Col 3/8 (Category:string)…|
+ 13| / Search  f Filter  s Sort  ? Actions |
 -- marks (line start-end group priority) --
-  1   0-23  SpecioTitle p110
-  1  33-39  SpecioBadge p120
-  2   0-117 SpecioSeparator p100
-  3   1-4   SpecioRowNumber p110
-  3   6-17  SpecioHeaderActive p115
-  3  19-25  SpecioHeader p115
-  3  27-34  SpecioHeader p115
-  3  34-38  SpecioStatus p110
-  4   0-117 SpecioSeparator p100
-  5   0-34  SpecioRowActive p90
+  1   0-13  SpecioTitle p110
+  1   0-41  SpecioChrome p85
+  1  13-26  SpecioText p110
+  1  30-33  SpecioStatus p110
+  1  35-40  SpecioBadge p110
+  2   0-44  SpecioColumnBar p85
+  2   1-4   SpecioRowNumber p110
+  2   6-9   SpecioColumnType p116
+  2   6-19  SpecioHeaderActive p115
+  2  21-22  SpecioColumnType p116
+  2  21-28  SpecioHeader p115
+  2  30-32  SpecioColumnType p116
+  2  30-38  SpecioHeader p115
+  2  38-42  SpecioStatus p110
+  3   0-35  SpecioRowActive p90
+  3   1-4   SpecioRowNumber p105
+  3   6-17  SpecioTypeString p110
+  3   6-17  SpecioCellActive p150
+  3  19-26  SpecioTypeNumber p110
+  3  28-35  SpecioTypeFloat p110
+  4   1-4   SpecioRowNumber p105
+  4   6-17  SpecioTypeString p110
+  4  19-26  SpecioTypeNumber p110
+  4  28-35  SpecioTypeFloat p110
   5   1-4   SpecioRowNumber p105
   5   6-17  SpecioTypeString p110
-  5   6-17  SpecioCellActive p150
-  5  19-25  SpecioTypeNumber p110
-  5  27-34  SpecioTypeFloat p110
+  5  19-26  SpecioTypeNumber p110
+  5  28-35  SpecioTypeFloat p110
   6   1-4   SpecioRowNumber p105
   6   6-17  SpecioTypeString p110
-  6  19-25  SpecioTypeNumber p110
-  6  27-34  SpecioTypeFloat p110
+  6  19-26  SpecioTypeNumber p110
+  6  28-35  SpecioTypeFloat p110
   7   1-4   SpecioRowNumber p105
   7   6-17  SpecioTypeString p110
-  7  19-25  SpecioTypeNumber p110
-  7  27-34  SpecioTypeFloat p110
+  7  19-26  SpecioTypeNumber p110
+  7  28-35  SpecioTypeFloat p110
   8   1-4   SpecioRowNumber p105
   8   6-17  SpecioTypeString p110
-  8  19-25  SpecioTypeNumber p110
-  8  27-34  SpecioTypeFloat p110
+  8  19-26  SpecioTypeNumber p110
+  8  28-35  SpecioTypeFloat p110
   9   1-4   SpecioRowNumber p105
   9   6-17  SpecioTypeString p110
-  9  19-25  SpecioTypeNumber p110
-  9  27-34  SpecioTypeFloat p110
- 10   1-4   SpecioRowNumber p105
- 10   6-17  SpecioTypeString p110
- 10  19-25  SpecioTypeNumber p110
- 10  27-34  SpecioTypeFloat p110
+  9  19-26  SpecioTypeNumber p110
+  9  28-35  SpecioTypeFloat p110
  11   0-117 SpecioSeparator p100
- 12   0-53  SpecioStatus p110
+ 12   1-10  SpecioText p110
+ 12  10-14  SpecioStatus p110
+ 12  14-39  SpecioBreadcrumb p110
+ 12  39-42  SpecioStatus p110
+ 13   0-39  SpecioChrome p85
  13   1-2   SpecioHintKey p110
  13   2-9   SpecioHintDesc p110
  13  11-12  SpecioHintKey p110
  13  12-19  SpecioHintDesc p110
  13  21-22  SpecioHintKey p110
  13  22-27  SpecioHintDesc p110
- 13  29-34  SpecioHintKey p110
- 13  34-42  SpecioHintDesc p110
- 13  44-45  SpecioHintKey p110
- 13  45-52  SpecioHintDesc p110
- 13  54-55  SpecioHintKey p110
- 13  55-60  SpecioHintDesc p110
- 13  62-64  SpecioHintKey p110
- 13  64-71  SpecioHintDesc p110
- 13  73-74  SpecioHintKey p110
- 13  74-79  SpecioHintDesc p110
+ 13  29-30  SpecioHintKey p110
+ 13  30-38  SpecioHintDesc p110
 -- cursor --
-line 5 col 6  topline 1 leftcol 0
+line 3 col 6  topline 1 leftcol 0

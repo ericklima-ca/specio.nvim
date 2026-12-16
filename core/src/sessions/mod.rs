@@ -2,7 +2,7 @@ pub mod cancel;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,7 @@ pub struct SessionState {
     pub tree: Option<Arc<TreeDocument>>,
     pub workbook: Option<WorkbookDocument>,
     pub events: Option<Arc<RwLock<EventStream>>>,
+    event_mutation: Arc<Mutex<()>>,
     pub jsonl_record_index: Option<usize>,
     pub active_filters: FilterSpec,
     pub active_sort: Vec<SortKey>,
@@ -229,10 +230,14 @@ impl SessionState {
         };
 
         if self.format == "log" {
-            available_views.push("events".to_string());
-            available_views.push("raw".to_string());
+            available_views.extend([
+                "events".to_string(),
+                "analytics".to_string(),
+                "raw".to_string(),
+            ]);
             capabilities.extend([
                 "events".to_string(),
+                "analytics".to_string(),
                 "filter".to_string(),
                 "search".to_string(),
                 "raw".to_string(),
@@ -293,8 +298,8 @@ impl SessionState {
                 capabilities.push("tree".to_string());
             }
             if self.format == "jsonl" {
-                available_views.push("events".to_string());
-                capabilities.push("events".to_string());
+                available_views.extend(["events".to_string(), "analytics".to_string()]);
+                capabilities.extend(["events".to_string(), "analytics".to_string()]);
                 if matches!(self.source, DataSource::File { .. }) {
                     capabilities.push("follow".to_string());
                 }
@@ -408,6 +413,7 @@ impl SessionManager {
             tree: loaded.tree,
             workbook: loaded.workbook,
             events: loaded.events,
+            event_mutation: Arc::new(Mutex::new(())),
             jsonl_record_index: loaded.jsonl_record_index,
             active_filters: FilterSpec::default(),
             active_sort: Vec::new(),
@@ -466,6 +472,8 @@ impl SessionManager {
     where
         F: FnMut(u64, Option<u64>, &str),
     {
+        let events = self.get_clone(session_id)?.event_mutation;
+        let _events = events.lock().expect("event mutation lock poisoned");
         let current = self.get_clone(session_id)?;
         let refreshed_source = current.source.refreshed()?;
         let new_options = override_options.unwrap_or_else(|| current.options.clone());
@@ -768,6 +776,8 @@ impl SessionManager {
         spec: EventFilterSpec,
         cancel: &CancelToken,
     ) -> Result<SessionSnapshot> {
+        let events = self.get_clone(session_id)?.event_mutation;
+        let _events = events.lock().expect("event mutation lock poisoned");
         let current = self.ensure_events(session_id, cancel)?;
         let ev_arc = current.require_events()?;
         let computed = {
@@ -848,6 +858,11 @@ impl SessionManager {
         session_id: &str,
         cancel: &CancelToken,
     ) -> Result<Option<EventsTickOutcome>> {
+        let events = match self.get_clone(session_id) {
+            Ok(state) => state.event_mutation,
+            Err(_) => return Ok(None),
+        };
+        let _events = events.lock().expect("event mutation lock poisoned");
         let current = match self.get_clone(session_id) {
             Ok(s) => s,
             Err(_) => return Ok(None),
@@ -864,7 +879,10 @@ impl SessionManager {
             let mut ev = ev_arc.write().expect("events write lock poisoned");
             let old_len = ev.event_count();
             let update = ev.poll_append(cancel)?;
-            if update.new_events == 0 && !update.updated_last_event && !update.rotated_or_truncated
+            if update.new_events == 0
+                && !update.updated_last_event
+                && !update.rotated_or_truncated
+                && update.notice.is_none()
             {
                 return Ok(None);
             }
@@ -898,6 +916,7 @@ impl SessionManager {
             )
         };
 
+        drop(current);
         let mut guard = self.sessions.write().expect("sessions write lock poisoned");
         let Some(entry) = guard.get_mut(session_id) else {
             return Ok(None);
@@ -920,12 +939,10 @@ impl SessionManager {
                         Arc::make_mut(entry.event_view_rows.as_mut().unwrap())
                     }
                 };
-                let last_existing = vec.last().copied();
-                for idx in delta {
-                    if last_existing != Some(idx) {
-                        vec.push(idx);
-                    }
+                if update.updated_last_event {
+                    vec.truncate(vec.partition_point(|&idx| idx < old_len.saturating_sub(1)));
                 }
+                vec.extend(delta);
             }
         } else if entry.active_event_filter.is_empty() {
             entry.event_view_rows = None;

@@ -1,8 +1,5 @@
--- Render goldens for the Workbook and Table views (ADR-008, Delivery A1).
---
--- These pin the CURRENT rendering byte for byte (buffer text, every highlight extmark, cursor and
--- window view) before the shared grid refactor, so later slices can prove the `semantic`
--- presentation unchanged (ADR-008 gate G5). Update deliberately, and review the diff:
+-- Render goldens pin the contents, extmarks and cursor at fixed editor sizes.
+-- Update deliberately and review the diff. See docs/development.md.
 --   SPECIO_UPDATE_GOLDENS=1 ./scripts/test_nvim.sh tests/integration/test_render_goldens.lua
 
 local h = require("tests.lua.harness")
@@ -45,9 +42,8 @@ local function ensure_tx50k()
   h.assert.eq(vim.fn.filereadable(TX50K_CSV), 1, "transactions_50k.csv fixture must exist")
 end
 
----Open `path` at a fixed editor size with an optional config override. Workbook goldens pin
----the `semantic` presentation, which must stay byte-identical to the pre-ADR-008 view (G5),
----and `ui.layout = "tab"` so `showtabline = 1` keeps the recorded window height.
+---Open at a fixed size. Workbook goldens pin semantic presentation. The source layout and
+---ADR-008 formatting guarantees are exercised in test_workbook_source.lua.
 local function open(path, cols, lines, opts)
   config.reset()
   config.setup(
@@ -309,5 +305,55 @@ h.describe("Render goldens: Table view (current presentation)", function()
   h.it("leaves no Specio workspace behind", function()
     h.assert.eq(#require("specio.session").list(), 0)
     client_mod.reset_shared()
+  end)
+end)
+
+h.describe("Render goldens: Tree, Events and Raw", function()
+  h.it("JSON Tree with indentation and a selected node at 80x24", function()
+    with_session(abs("examples/api_response.json"), 80, 24, nil, function(sess)
+      local tree = sess.views.tree
+      h.assert.truthy(vim.wait(5000, function() return #tree.visible_rows > 1 end, 5))
+      tree:jump_to_row(3)
+      snap.assert_golden("tree/json_80x24", snap.capture(sess.workspace, "specio_tree_view"))
+    end)
+  end)
+
+  h.it("Event Stream with an error and collapsed stack trace at 100x25", function()
+    with_session(abs("examples/application.log"), 100, 25, nil, function(sess)
+      local events = sess.views.events
+      h.assert.truthy(vim.wait(5000, function() return events:get_cached_event(6) ~= nil end, 5))
+      events:jump_to_row(6)
+      snap.assert_golden("events/application_100x25", snap.capture(sess.workspace, "specio_events_view"))
+    end)
+  end)
+
+  h.it("Raw JSON in a narrow ASCII window at 40x16", function()
+    with_session(abs("examples/api_response.json"), 40, 16, { ui = { icon_style = "ascii" } }, function(sess)
+      h.assert.truthy(sess:switch_view("raw"))
+      local raw = sess.views.raw
+      h.assert.truthy(vim.wait(5000, function() return #raw.cached_lines > 0 end, 5))
+      raw:render()
+      snap.assert_golden("raw/json_40x16", snap.capture(sess.workspace, "specio_raw_view"))
+    end)
+  end)
+end)
+
+h.describe("Render goldens: Log Analytics", function()
+  h.it("renders the wide dashboard, severity distribution and error rankings", function()
+    with_session(abs("examples/application.log"), 112, 26, nil, function(sess)
+      h.assert.truthy(sess:switch_view("analytics"))
+      local analytics = sess.views.analytics
+      h.assert.truthy(vim.wait(5000, function() return analytics.chart ~= nil end, 5))
+      snap.assert_golden("analytics/dashboard_112x26", snap.capture(sess.workspace, "specio_analytics"))
+    end)
+  end)
+
+  h.it("stacks panels with compact axes and ASCII glyphs on narrow windows", function()
+    with_session(abs("examples/application.log"), 55, 24, { ui = { icon_style = "ascii" } }, function(sess)
+      h.assert.truthy(sess:switch_view("analytics"))
+      local analytics = sess.views.analytics
+      h.assert.truthy(vim.wait(5000, function() return analytics.chart ~= nil end, 5))
+      snap.assert_golden("analytics/dashboard_ascii_55x24", snap.capture(sess.workspace, "specio_analytics"))
+    end)
   end)
 end)

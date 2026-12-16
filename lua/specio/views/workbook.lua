@@ -4,7 +4,10 @@ local compose = require("specio.ui.grid.compose")
 local grid_style = require("specio.ui.grid.style")
 local grid_wrap = require("specio.ui.grid.wrap")
 local config = require("specio.config")
-local help_ui = require("specio.ui.help")
+local modal = require("specio.ui.modal")
+local actions = require("specio.actions.registry")
+local action_context = require("specio.actions.context")
+local chrome = require("specio.ui.chrome")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
@@ -340,6 +343,9 @@ end
 ---Show or hide the source's hidden rows and columns (a viewer override, design §7.7).
 ---@param reveal? boolean default: the opposite of now
 function WorkbookView:toggle_reveal_hidden(reveal)
+  if not self:_absolute() then
+    return
+  end
   if reveal == nil then
     reveal = not self:_reveal_hidden()
   end
@@ -598,7 +604,7 @@ function WorkbookView:_metrics()
   -- Title + (optional formula bar) + top sep + Excel col letters + header sep
   local header_lines = (cfg.workbook.show_formula_bar and 5 or 4)
   -- Footer: sep + sheet tab bar + optional status + optional help
-  local footer_lines = 2 + (cfg.ui.show_status and 1 or 0) + (cfg.ui.show_help and 1 or 0)
+  local footer_lines = 2 + (cfg.ui.show_status and 1 or 0) + (chrome.show_hints() and 1 or 0)
   local body_h = math.max(1, win_h - header_lines - footer_lines)
   return body_h, win_w, header_lines
 end
@@ -1361,29 +1367,7 @@ function WorkbookView:render()
     end
   end
 
-  -- Line 0: Title Bar
-  local left_title = " Specio / " .. (self.session.name or "Workbook")
-  local right_parts = {}
-  if self.session.stale then
-    table.insert(right_parts, g.stale)
-  end
-  if self.loading_message then
-    table.insert(right_parts, self.loading_message)
-  end
-  table.insert(right_parts, "WORKBOOK")
-  local right_badge = table.concat(right_parts, "  ") .. " "
-
-  local lw = vim.api.nvim_strwidth(left_title)
-  local rw = vim.api.nvim_strwidth(right_badge)
-  if lw + rw + 2 > win_w then
-    left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.api.nvim_strwidth(left_title)
-  end
-  local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
-  local title_line = left_title .. title_gap .. right_badge
-  table.insert(lines, title_line)
-  add_mark(0, 0, #left_title, "SpecioTitle", 110)
-  add_mark(0, #title_line - #"WORKBOOK ", #title_line, "SpecioBadge", 120)
+  chrome.header(lines, add_mark, self.session, "workbook", self.loading_message, win_w, g)
 
   -- Optional Formula Bar (Line 1)
   if cfg.workbook.show_formula_bar and self:_absolute() then
@@ -1665,7 +1649,8 @@ function WorkbookView:render()
   for _, m in ipairs(tab_marks) do
     add_mark(#lines, m[1], m[2], m[3], 115)
   end
-  table.insert(lines, tab_line)
+  lines[#lines + 1] = text.fit_cell(tab_line, win_w, "left", g.ellipsis, false)
+  add_mark(#lines - 1, 0, #lines[#lines], "SpecioChrome", 85)
 
   if cfg.ui.show_status then
     local abs_r, abs_c = self:current_abs_coords()
@@ -1722,41 +1707,13 @@ function WorkbookView:render()
       table.insert(sparts, self._freeze_note)
     end
     table.insert(sparts, labels[mode] or "Spreadsheet mode")
-    local sline = " " .. table.concat(sparts, g.sep)
-    table.insert(lines, sline)
-    add_mark(#lines - 1, 0, #sline, "SpecioStatus", 110)
+    sparts[1] = { sparts[1], "SpecioText" }
+    sparts[2] = { sparts[2], "SpecioBreadcrumb" }
+    chrome.status(lines, add_mark, sparts, win_w, g)
   end
 
-  if cfg.ui.show_help then
-    local hints = {
-      { "]s/[s", "Sheet" },
-      { "go", "Cell" },
-      { "Enter", "Inspect" },
-      { "d", "Dataset" },
-      { "/", "Search" },
-      { "v", "Select" },
-      { "y", "Copy" },
-      { "e", "Export" },
-      { "?", "Help" },
-    }
-    local hparts = { " " }
-    local hidx = #lines
-    local hbpos = 1
-    for idx, item in ipairs(hints) do
-      if idx > 1 then
-        table.insert(hparts, "  ")
-        hbpos = hbpos + 2
-      end
-      local k = item[1]
-      local d = " " .. item[2]
-      table.insert(hparts, k)
-      add_mark(hidx, hbpos, hbpos + #k, "SpecioHintKey", 110)
-      hbpos = hbpos + #k
-      table.insert(hparts, d)
-      add_mark(hidx, hbpos, hbpos + #d, "SpecioHintDesc", 110)
-      hbpos = hbpos + #d
-    end
-    table.insert(lines, table.concat(hparts))
+  if chrome.show_hints() then
+    chrome.footer(lines, add_mark, "workbook", self, win_w, g)
   end
 
   -- Clear the old marks first: replacing lines under thousands of marks moves each one.
@@ -2508,7 +2465,7 @@ function WorkbookView:prompt_goto_row()
   if not s or s.is_empty then
     return
   end
-  vim.ui.input({
+  modal.input({
     prompt = string.format("Go to cell or row (range %s, e.g. D5 or 12): ", s.range_ref),
   }, function(input)
     if input and vim.trim(input) ~= "" then
@@ -2864,8 +2821,9 @@ function WorkbookView:open_sheet_picker()
   if not meta or not meta.sheets then
     return
   end
-  vim.ui.select(meta.sheets, {
-    prompt = "Select Worksheet:",
+  modal.select(meta.sheets, {
+    title = "Select worksheet",
+    icon = "workbook",
     format_item = function(s)
       local mark = (s.index == meta.active_sheet_index) and "* " or "  "
       local info = s.loaded and s.range_ref or "lazy"
@@ -2990,7 +2948,7 @@ function WorkbookView:open_export_prompt()
   local abs_sel = self:selection_bounds_abs()
   local bounds = abs_sel or { r1 = s.start_row, c1 = s.start_col, r2 = s.end_row, c2 = s.end_col }
 
-  vim.ui.select({
+  modal.select({
     { id = "csv", label = "CSV (.csv)" },
     { id = "tsv", label = "TSV (.tsv)" },
     { id = "json", label = "JSON (.json)" },
@@ -3004,11 +2962,12 @@ function WorkbookView:open_export_prompt()
     if not fmt then
       return
     end
-    vim.ui.select({
+    modal.select({
       { id = "clipboard", label = "Copy to register / clipboard" },
       { id = "file", label = "Write to a new file..." },
     }, {
-      prompt = "Destination:",
+      title = "Export destination",
+      icon = "export",
       format_item = function(x) return x.label end,
     }, function(dest)
       if not dest then
@@ -3020,7 +2979,7 @@ function WorkbookView:open_export_prompt()
       if dest.id == "clipboard" then
         run(nil)
       else
-        vim.ui.input({ prompt = "Export file path: ", completion = "file" }, function(p)
+        modal.input({ title = "Export file path", icon = "export", completion = "file" }, function(p)
           if p and vim.trim(p) ~= "" then
             run(vim.fn.expand(vim.trim(p)))
           end
@@ -3131,19 +3090,22 @@ function WorkbookView:open_dataset_prompt()
       and (M.col_letters(abs_sel.c1) .. tostring(abs_sel.r1 + 1) .. ":" .. M.col_letters(abs_sel.c2) .. tostring(abs_sel.r2 + 1))
     or s.range_ref
 
-  vim.ui.input({
-    prompt = "Dataset range (e.g. A1:E20): ",
+  modal.input({
+    title = "Dataset range",
+    icon = "table",
+    hint = "Enter a range such as A1:E20.",
     default = default_range,
   }, function(range_input)
     if not range_input or vim.trim(range_input) == "" then
       return
     end
-    vim.ui.select({
+    modal.select({
       { id = "auto", label = "Auto-detect header row", val = nil },
       { id = "yes", label = "First row is header", val = true },
       { id = "no", label = "No header row (use A, B, C...)", val = false },
     }, {
-      prompt = "Dataset headers:",
+      title = "Dataset headers",
+      icon = "table",
       format_item = function(item) return item.label end,
     }, function(hdr)
       if not hdr then
@@ -3188,8 +3150,10 @@ function M.parse_search_input(input)
 end
 
 function WorkbookView:prompt_search()
-  vim.ui.input({
-    prompt = "Workbook Search (prefix re:, cs:, nofx:): ",
+  modal.input({
+    title = "Search workbook",
+    icon = "search",
+    hint = "re: regex   cs: case-sensitive   nofx: skip formulas",
     default = self.last_search_input or "",
   }, function(input)
     if input == nil then
@@ -3315,7 +3279,6 @@ function WorkbookView:bind_keymaps()
   end
 
   local buf = ws.buf
-  local km = cfg.keymaps
   local function map(lhs, rhs, desc)
     if type(lhs) == "string" and lhs ~= "" then
       vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
@@ -3370,47 +3333,7 @@ function WorkbookView:bind_keymaps()
     self:clamp_cursor()
     self:render()
   end, "Specio Workbook: last column")
-  map(km.goto_row, function() self:prompt_goto_row() end, "Specio Workbook: jump to cell or row")
-
-  -- Worksheet switching
-  map("]s", function() self:step_sheet(1) end, "Specio Workbook: next worksheet")
-  map("[s", function() self:step_sheet(-1) end, "Specio Workbook: previous worksheet")
-  map("w", function() self:open_sheet_picker() end, "Specio Workbook: pick worksheet")
-
-  -- Actions
-  map(km.inspect, function() self:inspect_current() end, "Specio Workbook: inspect cell")
-  map("d", function() self:open_dataset_prompt() end, "Specio Workbook: enter Dataset mode")
-  map(km.search, function() self:prompt_search() end, "Specio Workbook: search")
-  map(km.next_match, function() self:next_match(1) end, "Specio Workbook: next match")
-  map(km.prev_match, function() self:next_match(-1) end, "Specio Workbook: previous match")
-  map(km.select, function() self:toggle_selection() end, "Specio Workbook: toggle range selection")
-  map("<Esc>", function()
-    if self.selection then
-      self.selection = nil
-      self:render()
-    elseif self.search_query then
-      self:clear_search()
-      self:render()
-    end
-  end, "Specio Workbook: clear selection/search")
-  map(km.yank, function() self:yank_selection() end, "Specio Workbook: copy cell or range")
-  map(km.export, function() self:open_export_prompt() end, "Specio Workbook: export range")
-  map(km.resize_wider, function() self:resize_current_column(4) end, "Specio Workbook: widen column")
-  map(km.resize_narrower, function() self:resize_current_column(-4) end, "Specio Workbook: narrow column")
-  map(km.autofit, function() self:autofit(false) end, "Specio Workbook: fit column to its text")
-  map(km.autofit_all, function() self:autofit(true) end, "Specio Workbook: fit visible columns")
-  map(km.freeze, function() self:freeze_at() end, "Specio Workbook: freeze at the cursor")
-  map(km.unfreeze, function() self:unfreeze() end, "Specio Workbook: unfreeze")
-  map(km.toggle_hidden, function()
-    if self:_absolute() then
-      self:toggle_reveal_hidden()
-    end
-  end, "Specio Workbook: show or hide hidden rows and columns")
-  map(km.toggle_wrap, function() self:toggle_wrap() end, "Specio Workbook: toggle wrapping")
-  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Workbook: switch workspace")
-  map(km.refresh, function() self.session:refresh() end, "Specio Workbook: refresh")
-  map(km.help, function() help_ui.open("workbook") end, "Specio Workbook: help")
-  map(km.close, function() self.session:close() end, "Specio Workbook: close")
+  actions.bind(action_context.for_view(self.session, "workbook", self))
 end
 
 return M

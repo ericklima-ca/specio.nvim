@@ -101,103 +101,37 @@ h.describe("specio.ui.switcher", function()
     h.assert.eq(#switcher.filter_items(items, "csv"), 2)
   end)
 
-  h.it("resolves native, snacks, and auto picker backends safely without mandatory plugins", function()
-    config.reset()
-    local saved_snacks = _G.Snacks
-    _G.Snacks = nil
-
-    local backend, warned = switcher.resolve_backend("native")
-    h.assert.eq(backend, "native")
-    h.assert.eq(warned, false)
-
-    backend, warned = switcher.resolve_backend("snacks")
-    h.assert.eq(backend, "native")
-    h.assert.eq(warned, true)
-
-    _G.Snacks = {
-      picker = {
-        pick = function() end,
-      },
-    }
-    backend, warned = switcher.resolve_backend("auto")
-    h.assert.eq(backend, "snacks")
-    h.assert.eq(warned, false)
-
-    backend, warned = switcher.resolve_backend("native")
-    h.assert.eq(backend, "native")
-    h.assert.eq(warned, false)
-
-    _G.Snacks = saved_snacks
-    config.reset()
-  end)
-
-  h.it("integrates with Snacks picker when available and falls back to native on error", function()
-    config.reset()
-    local saved_snacks = _G.Snacks
-    local saved_select = vim.ui.select
+  h.it("uses Specio's selector even with an earlier picker preference", function()
     local session_mod = require("specio.session")
-    local orig_list = session_mod.list
-    local orig_current = session_mod.current
-
-    local focused = nil
-    local s1 = mock_session({
-      session_id = "s1",
-      name = "a.csv",
-      path = "/tmp/a.csv",
-      visible = false,
-      focus = function(self, opts)
-        focused = { self = self, opts = opts }
-        return true
-      end,
+    local modal = require("specio.ui.modal")
+    local original = { select = modal.select, list = session_mod.list, current = session_mod.current }
+    local focused
+    local session = mock_session({
+      name = "demo.csv",
+      focus = function(self, opts) focused = { self = self, opts = opts } end,
     })
-    session_mod.list = function()
-      return { s1 }
-    end
-    session_mod.current = function()
-      return nil
-    end
+    config.setup({ ui = { picker = "snacks" } })
+    session_mod.list = function() return { session } end
+    session_mod.current = function() return nil end
 
-    local snacks_called = false
-    local formatted_chunks = nil
-    _G.Snacks = {
-      picker = {
-        pick = function(opts)
-          snacks_called = true
-          formatted_chunks = opts.format(opts.items[1])
-          opts.confirm({ close = function() end }, opts.items[1])
-        end,
-      },
-    }
-
-    switcher.open({ picker = "snacks" })
-    h.assert.eq(snacks_called, true)
-    h.assert.truthy(formatted_chunks ~= nil and #formatted_chunks >= 2)
-    h.assert.truthy(focused ~= nil and focused.self == s1)
-    h.assert.eq(focused.opts.prefer_current, true)
-
-    -- If Snacks throws, gracefully fall back to native `vim.ui.select`.
-    focused = nil
-    local native_called = false
-    _G.Snacks = {
-      picker = {
-        pick = function()
-          error("simulated snacks api mismatch")
-        end,
-      },
-    }
-    vim.ui.select = function(items, _opts, cb)
-      native_called = true
-      cb(items[1])
-    end
-
-    switcher.open({ picker = "snacks" })
-    h.assert.eq(native_called, true)
-    h.assert.truthy(focused ~= nil and focused.self == s1)
-
-    session_mod.list = orig_list
-    session_mod.current = orig_current
-    _G.Snacks = saved_snacks
-    vim.ui.select = saved_select
+    local ok, err = xpcall(function()
+      modal.select = function(items, opts, confirm)
+        h.assert.eq(items[1].session, session)
+        h.assert.eq(opts.title, "Specio Workspaces")
+        h.assert.eq(opts.format_entry(items[1]).icon, "table")
+        confirm(items[1])
+        h.assert.eq(focused.opts.prefer_current, true)
+        opts.keys["<C-v>"](items[1])
+        h.assert.eq(focused, {
+          self = session,
+          opts = { layout = "vsplit", prefer_current = false, force_layout = true },
+        })
+      end
+      switcher.open({ picker = "telescope" })
+      h.assert.truthy(focused)
+    end, debug.traceback)
+    modal.select, session_mod.list, session_mod.current = original.select, original.list, original.current
     config.reset()
+    if not ok then error(err, 0) end
   end)
 end)

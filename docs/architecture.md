@@ -23,7 +23,7 @@ Data Operations       (viewport paging, cell inspection, filtering, sorting, sea
 MessagePack-RPC       (async stdio transport via vim.uv + vim.mpack <-> specio-core)
     |
     v
-Visualization Views   (Table, Tree, Workbook, Event Stream, Raw)
+Visualization Views   (Table, Tree, Workbook, Event Stream, Analytics, Raw)
     |
     v
 Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, inspector)
@@ -53,21 +53,31 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
   and tab closes, pauses rendering and live follow while hidden, and releases its backend
   session only when closed explicitly (`q`, `:Specio close`, `:bdelete`). See
   [ADR-009](adr/009-persistent-workspaces.md).
+- **Actions (`lua/specio/actions/`)**: Resolves the originating view or inspector and defines
+  supported actions, availability, execution, and shortcuts. The palette, keyboard reference,
+  footer hints, buffer-local mappings, and applicable Ex commands use the registry.
 - **UI Primitives (`lua/specio/ui/`)**:
-  - `highlights.lua`: Colorscheme-adaptive `Specio*` highlight groups linked to native Neovim groups.
+  - `highlights.lua`: Colorscheme-adaptive `Specio*` groups derived from native Neovim highlights.
+  - `chrome.lua` and `icons.lua`: Shared headings, status, shortcuts, and terminal-width-aware glyphs.
+  - `modal.lua` and `frame.lua`: Specio-owned floating selectors, text prompts, file completion,
+    and shared styling and geometry for floating windows.
+  - `palette.lua`: Contextual action search using the shared selector.
+  - `charts.lua`: Terminal-width bar, ranking, and Braille series rendering with ASCII fallback.
   - `layout.lua`: Places workspace buffers in the current window (default), a new tab, a
     split or a float. Applies Specio window options buffer-locally, saves and restores the
     per-window highlight namespace, and closes workspaces without closing the user's windows.
-  - `switcher.lua`: The `:Specio switch` workspace picker (`vim.ui.select`, or Snacks /
-    Telescope when installed) showing filename, a path only when names collide, format and view.
+  - `switcher.lua`: The `:Specio switch` picker shows filename, format, view and the shortest
+    distinguishing path for same-named workspaces.
   - `inspector.lua`: Full-value inspection with multiline handling, metadata, copy, and source jump.
-  - `help.lua`: Context-sensitive floating keymap help.
-  - `picker.lua`: Native `vim.ui.select` / `vim.ui.input` interactive flows for filters, sorts,
+  - `help.lua`: Keyboard reference for the active view or inspector.
+  - `picker.lua`: Native dialog flows for filters, sorts,
     columns, and exports.
 - **Views (`lua/specio/views/`)**:
   - `table.lua`: Virtualized table view with bounded LRU page cache, overscan prefetching, frozen
     header synchronization, horizontal column scrolling, range selection, search/filter/sort UX,
     and semantic type highlighting.
+  - `analytics.lua`: Native log dashboard, chart navigation, and drill-down into the Event Stream.
+    It requests bounded aggregates and shares filters and follow state with the Event Stream.
   - `raw.lua`: Read-only raw source viewer using paged backend reads so large files never freeze
     Neovim.
   - `workbook.lua`: Workbook view in three presentations (ADR-008): `source` draws the sheet from
@@ -131,4 +141,4 @@ Neovim Native UI      (tab/split/float workspace, frozen headers, extmarks, insp
   ADR-009 persistent workspaces and switcher, and ADR-007 GitHub Release packaging with SHA-256
   verified installer).
 - **Planned (reserved in architecture & protocol)**:
-  - Public in-memory `specio.inspect()` API, column profiling, terminal charts.
+  - Public in-memory `specio.inspect()` API, column profiling, and charts for tabular data.

@@ -16,6 +16,7 @@ use crate::models::workbook::{
     WorkbookViewportData,
 };
 use crate::models::{ColumnSchema, InspectedCell, SourceLocation, ViewportCell};
+use crate::operations::analytics::{AnalyticsOptions, AnalyticsResult};
 use crate::operations::export::ExportFormat;
 use crate::operations::filter::{FilterCondition, FilterSpec, LogicalCombinator};
 use crate::operations::search::{SearchMatch, SearchMode};
@@ -100,6 +101,7 @@ impl Capabilities {
                 "workbook.sheet_layout".to_string(),
                 "workbook.presentation".to_string(),
                 "events.viewport".to_string(),
+                "events.analytics".to_string(),
                 "events.inspect".to_string(),
                 "events.set_filter".to_string(),
                 "events.search".to_string(),
@@ -638,14 +640,23 @@ pub struct EventsInspectResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventsSetFilterParams {
     pub session_id: String,
+    #[serde(flatten)]
+    pub filter: EventFilterSpec,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EventsAnalyticsParams {
+    pub session_id: String,
     #[serde(default)]
-    pub severities: Vec<LogSeverity>,
-    #[serde(default)]
-    pub query: Option<String>,
-    #[serde(default)]
-    pub mode: EventSearchMode,
-    #[serde(default)]
-    pub case_sensitive: bool,
+    pub options: AnalyticsOptions,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EventsAnalyticsResult {
+    pub source_revision: u64,
+    pub view_revision: u64,
+    pub events_meta: EventsMetadata,
+    pub chart: AnalyticsResult,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -10,7 +10,7 @@ An extensible, local-first, high-performance data exploration, inspection, and v
 ## Philosophy
 
 - **Local-first & read-only by default** — never modifies source files, zero telemetry, zero network listeners.
-- **Native Neovim UX** — pure native Lua (`vim.api`, `vim.uv`, `vim.mpack`, `vim.ui`, extmarks, highlight groups) with zero mandatory plugin dependencies (no Telescope, Plenary, Nui, or Nerd Fonts required).
+- **Native Neovim UX** — pure native Lua (`vim.api`, `vim.uv`, `vim.mpack`, floating windows, extmarks, highlight groups) with zero mandatory plugin dependencies (no Telescope, Plenary, Nui, or Nerd Fonts required).
 - **Colorscheme-adaptive** — all `Specio*` highlight groups link to standard Neovim groups (`default = true`) for light and dark themes.
 - **Off-main-thread engine** — a persistent Rust companion binary (`specio-core`) handles parsing, byte-offset indexing, filtering, sorting, searching, and exports asynchronously over stdio MessagePack-RPC.
 - **Standalone & composable** — works completely standalone while exposing a clean Lua API so other Neovim plugins (HTTP clients, database tools, log viewers) can hand off structured data without duplicating visualization.
@@ -23,15 +23,16 @@ An extensible, local-first, high-performance data exploration, inspection, and v
 | Tab-separated values | `.tsv` | Table | Raw |
 | Delimited / JSON Neovim buffers | unsaved / unnamed buffers | Auto-detected (Table / Tree) | Raw |
 | JSON | `.json` | Tree | Table (arrays of objects), Raw |
-| JSON Lines | `.jsonl`, `.ndjson` | Table | Tree (per record), Event Stream, Raw |
+| JSON Lines | `.jsonl`, `.ndjson` | Table | Tree (per record), Event Stream, Analytics, Raw |
 | Excel Workbook | `.xlsx` | Workbook | Table (Dataset Mode) |
-| Logs | `.log` | Event Stream | Raw |
+| Logs | `.log` | Event Stream | Analytics, Raw |
 
 ## Features
 
 - **Standards-aware CSV/TSV engine**: UTF-8 BOM stripping, delimiter auto-detection (`,`, `\t`, `;`, `|`, plus manual override), header detection with override, multiline quoted fields, escaped quotes, CRLF/LF line endings, duplicate header disambiguation, and ragged-row preservation without silent data loss.
 - **Semantic value preservation**: distinguishes empty strings (`""`), explicit unquoted `null`, missing fields in short rows (`∅`), numeric `0`, boolean `false`, leading-zero string identifiers (e.g., `00101`), and invalid UTF-8 cells (`invalid` with diagnostic details).
 - **Virtualized Table view**: constant-size Neovim buffer backed by a 2-D column-windowed LRU page cache (scales beyond 500 columns), overscan prefetching, frozen column headers, optional frozen leading columns (`table.frozen_columns`), optional vertical gridlines (`table.gridlines`), optional text wrapping (`table.wrap`), optional row numbers, type-aware alignment and highlighting, horizontal/vertical navigation, column resizing/autofit (`=`/`g=`)/reordering/visibility controls, and rectangular range selection.
+- **Column type icons**: Table headers show the sampled column type, including text (`ᴀ`), integer (`#`), decimal (`½`), boolean (`✓`), date (`▣`), date/time (`◷`), mixed (`◈`), and null (`∅`). The icons follow `ui.icon_style` and yield to names and sort/filter indicators in narrow columns. Set `ui.icons = false` to hide them.
 - **Cell Inspector**: adaptive side split (on wide terminals) or floating panel displaying column/row metadata, semantic and inferred types, byte size, exact source file & 1-based line number, safely sanitized multiline values, quick copy (`y`), and source jump (`gd`).
 - **Typed filtering, sorting, search, and export**:
   - 13 structured filter operators (`eq`, `neq`, `contains`, `not_contains`, `starts_with`, `ends_with`, `gt`, `gte`, `lt`, `lte`, `is_null`, `is_not_null`, `regex`) with `AND`/`OR` combinators and no arbitrary code evaluation.
@@ -104,7 +105,7 @@ Verify your environment inside Neovim:
 
 1. Open any `.csv` or `.tsv` file in Neovim (or try `tests/fixtures/inventory.csv`).
 2. Run `:Specio`.
-3. Navigate with `h`/`j`/`k`/`l`, press `<CR>` to inspect a cell, `/` to search, `f` to filter, `s` to sort, `v` to select a range, `y` to copy, `gd` to jump to the original line, `?` for contextual help, and `q` to close.
+3. Navigate with `h`/`j`/`k`/`l`, press `<CR>` to inspect a cell, `/` to search, `f` to filter, `s` to sort, `v` to select a range, `y` to copy, `gd` to jump to the original line, `?` for the action palette, and `q` to close.
 
 ## Commands
 
@@ -113,11 +114,14 @@ Verify your environment inside Neovim:
 | `:Specio` | Inspect the current buffer or file |
 | `:Specio open [path]` | Open a file (prompts if omitted); reuses its workspace if already open |
 | `:Specio switch [query]` | Pick an open workspace (`gw`); a unique query match jumps directly |
+| `:Specio actions` | Open the action palette for the current view or inspector |
 | `:Specio goto [n]` | Jump to 1-based row or line `n` (prompts if omitted) |
 | `:Specio table` | Switch workspace to Table view |
 | `:Specio tree` | Switch workspace to Tree view (JSON / JSONL) |
 | `:Specio workbook` | Switch workspace to Workbook view (XLSX) |
 | `:Specio events` | Switch workspace to Event Stream view (Logs / JSONL) |
+| `:Specio analytics` | Open Log Analytics in the current log or JSONL workspace |
+| `:Specio chart [type]` | Open the log dashboard or a specific chart |
 | `:Specio raw` | Switch workspace to Raw view |
 | `:Specio refresh` | Re-read active source from disk |
 | `:Specio freeze [cell]` / `unfreeze` | Freeze rows & columns before cursor or `cell` (e.g. `D5`) / unfreeze (Workbook view) |
@@ -127,10 +131,25 @@ Verify your environment inside Neovim:
 | `:Specio hidden [on\|off\|toggle]` | Reveal or re-hide hidden rows & columns (Workbook view) |
 | `:Specio presentation <source\|compact\|semantic>` | Switch workbook presentation mode |
 | `:Specio reset-view` | Clear local view overrides and restore the workbook's own layout |
-| `:Specio close [all]` | Close the current workspace (or all) and release its backend session |
+| `:Specio close` | Close the current workspace and release its backend session |
+| `:Specio close all` | Close every workspace and release their backend sessions |
 | `:Specio install [tag\|latest]` | Download, SHA-256 verify, and install the prebuilt `specio-core` binary |
 | `:Specio update [tag\|latest]` | Update the installed `specio-core` binary to the latest (or given) release |
-| `:Specio profile` / `chart` | Planned commands (report clear status explanations) |
+| `:Specio profile` | Planned column profiling command |
+
+## Action Palette
+
+Press `?` in any Specio view or inspector, or run `:Specio actions` from any buffer.
+Type to filter available actions by name, alias, or keyword. Use the arrow keys to
+navigate, `Enter` to execute, and `Esc` to return to the originating window.
+With mouse input enabled, click a result to select it and double-click to execute.
+Choose **Keyboard reference** to see the shortcuts for the current view. The palette
+and footer use your configured shortcuts, including `keymaps.help` for the palette.
+
+Specio uses the same native dialogs for filters, sorting, column management, search,
+exports, worksheets, and workspace switching. Use `Tab` or `Shift+Tab` to complete file
+paths and `Esc` to cancel a dialog. The earlier `ui.picker` setting is accepted for
+compatibility. Specio dialogs use the built-in picker.
 
 ## Workspaces and Buffers
 
@@ -173,7 +192,7 @@ search, selection and viewer overrides, so you can come back the way you return 
 | `gd` | Jump to original source file & line |
 | `T` / `R` | Switch to Tree view (JSON/JSONL) / Raw view |
 | `gw` | Switch Specio workspace |
-| `r` / `?` / `q` | Refresh / contextual help / close workspace |
+| `r` / `?` / `q` | Refresh / actions / close workspace |
 
 ### Workbook View (XLSX)
 
@@ -196,7 +215,7 @@ search, selection and viewer overrides, so you can come back the way you return 
 | `zf` / `zF` | Freeze rows & columns before cursor / unfreeze |
 | `zh` / `zw` | Toggle hidden rows & columns / toggle wrapping |
 | `gw` | Switch Specio workspace |
-| `r` / `?` / `q` | Refresh / contextual help / close workspace |
+| `r` / `?` / `q` | Refresh / actions / close workspace |
 
 ### Tree View (JSON / JSONL)
 
@@ -213,7 +232,7 @@ search, selection and viewer overrides, so you can come back the way you return 
 | `gp` / `gP` | Copy canonical JSON Pointer / human-readable JSONPath |
 | `]r` / `[r` | Next / previous record (JSONL) |
 | `gd` / `T` / `R` | Jump to source / switch to Table view / Raw view |
-| `gw` / `r` / `?` / `q` | Switch workspace / refresh / help / close workspace |
+| `gw` / `r` / `?` / `q` | Switch workspace / refresh / actions / close workspace |
 
 ### Event Stream View (Logs / JSONL)
 
@@ -227,8 +246,42 @@ search, selection and viewer overrides, so you can come back the way you return 
 | `<CR>` | Open Event Inspector (multiline stack trace & structured fields) |
 | `/` (`n` / `N`) | Search events (prefixes: `re:` regex, `cs:` case-sensitive) |
 | `y` / `gd` | Copy raw event / jump to original source file & line |
+| `A` | Open Log Analytics |
 | `T` / `R` | Switch to Table view (JSONL) / Raw view |
-| `gw` / `r` / `?` / `q` | Switch workspace / refresh / help / close workspace |
+| `gw` / `r` / `?` / `q` | Switch workspace / refresh / actions / close workspace |
+
+### Log Analytics
+
+Open a log or JSONL workspace, then press `A` in Event Stream or run `:Specio analytics`.
+The dashboard shows event counts, average rate, severity distribution, event volume, and
+frequent errors. Use `?` in Event Stream or Analytics to find charts, or run
+`:Specio chart volume`, `severity`, `metric`, `histogram`, `fields`, `heatmap`, or `errors`.
+Metric and field charts discover fields from structured JSON, JSONL, and logfmt events.
+
+| Key | Action |
+|---|---|
+| `h` / `l`, `j` / `k` | Move between buckets or rows |
+| `v`, then `h` / `l` | Select a time span across buckets |
+| `P` | Toggle a preview of the first few events in the selected time span |
+| `Enter` or double-click | Open the matching events in Event Stream |
+| `Esc` in drilled Event Stream | Return to the chart with its previous filter and selection |
+| `E` | Return to Event Stream |
+| `f` / `F` | Edit or clear shared Event Stream filters |
+| `t` / `i` | Choose a time range or bucket interval |
+| `Space` | Start, pause, or resume live follow |
+| `m` | Show mean, percentiles, or max in a metric time series |
+| `p` | Group error messages by masking variable numbers and IDs |
+| `e` | Export aggregates as JSON to a register or new file |
+
+Charts use the current Event Stream filters and update as new events are indexed. Average rate
+divides the number of comparable timestamped events by the elapsed time from first to last.
+An explicit
+bucket interval can widen to fit the viewport. Time ranges from `t` are anchored to the most
+recent timestamp in the selection. Dated timestamps appear in UTC. Date-and-time strings
+without a zone are interpreted as UTC. Clock-only logs are grouped by time of day when there
+are no dated timestamps. Missing or ambiguous timestamps still count in severity and
+frequency summaries. Large percentiles and histograms use bounded samples, and high-cardinality
+rankings mark estimated counts with `~`.
 
 ## Configuration
 
@@ -245,8 +298,8 @@ require("specio").setup({
   },
   ui = {
     layout = "current", -- "current" | "tab" | "split" | "vsplit" | "float"
-    picker = "auto",    -- workspace switcher: "auto" | "native" | "snacks" | "telescope"
-    icons = true,       -- set false for pure ASCII glyphs
+    icons = true,       -- set false for ASCII glyphs
+    icon_style = "unicode", -- "unicode" | "nerd" | "ascii"
     show_help = true,
     show_status = true,
     border = "rounded",
@@ -301,6 +354,7 @@ specio.open({
   reuse = true,     -- default: focus an existing workspace for this source
 })
 
+specio.actions()       -- contextual action palette
 specio.switch()        -- workspace picker
 specio.workspaces()    -- open workspaces, most recently used first
 specio.current()       -- workspace in the current buffer, or nil
@@ -345,7 +399,7 @@ Measured locally via `./scripts/bench_csv.sh` using a release `specio-core` bina
 ## Roadmap
 
 - In-memory `specio.inspect()` Lua API for external plugin integration
-- Column statistical profiling (`:Specio profile`) and terminal-native charts (`:Specio chart`)
+- Column statistical profiling (`:Specio profile`) and charts for tabular datasets
 
 ## Contributing
 

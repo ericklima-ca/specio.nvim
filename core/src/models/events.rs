@@ -63,7 +63,106 @@ impl SeverityCounts {
     }
 }
 
-/// Compact per-event index entry (~32 bytes) keeping memory bounded on 500 MB+ log files.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeBasis {
+    Utc,
+    Clock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventTime {
+    pub basis: TimeBasis,
+    pub second: i64,
+}
+
+impl EventTime {
+    pub fn parse(raw: &str) -> Option<Self> {
+        use chrono::{DateTime, NaiveDateTime, NaiveTime, Timelike};
+        let raw = raw.trim();
+        let decimal = raw.contains(',').then(|| raw.replace(',', "."));
+        let raw = decimal.as_deref().unwrap_or(raw);
+        if let Ok(value) = DateTime::parse_from_rfc3339(raw)
+            .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%#z"))
+            .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f%#z"))
+        {
+            return Some(Self {
+                basis: TimeBasis::Utc,
+                second: value.timestamp(),
+            });
+        }
+        if let Ok(value) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f")
+            .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f"))
+        {
+            return Some(Self {
+                basis: TimeBasis::Utc,
+                second: value.and_utc().timestamp(),
+            });
+        }
+        if let Ok(value) = NaiveTime::parse_from_str(raw, "%H:%M:%S%.f") {
+            return Some(Self {
+                basis: TimeBasis::Clock,
+                second: i64::from(value.num_seconds_from_midnight()),
+            });
+        }
+        if raw.len() == 10 || raw.len() == 13 {
+            let value = raw.parse::<u64>().ok()?;
+            if value >= 1_000_000_000 {
+                return Some(Self {
+                    basis: TimeBasis::Utc,
+                    second: if raw.len() == 13 {
+                        value / 1_000
+                    } else {
+                        value
+                    } as i64,
+                });
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EventTimeRange {
+    pub basis: TimeBasis,
+    pub start: i64,
+    /// Exclusive upper bound.
+    pub end: i64,
+}
+
+impl EventTimeRange {
+    pub fn contains(&self, time: EventTime) -> bool {
+        self.basis == time.basis && time.second >= self.start && time.second < self.end
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EventFacet {
+    /// A structured field name, or absent for error messages.
+    pub field: Option<String>,
+    pub value: String,
+    #[serde(default)]
+    pub pattern: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EventNumericRange {
+    pub field: String,
+    pub min: f64,
+    pub max: f64,
+    #[serde(default)]
+    pub inclusive: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EventHour {
+    pub basis: TimeBasis,
+    /// Monday is zero. A clock-only chart has no weekday.
+    pub weekday: Option<u8>,
+    pub hour: u8,
+}
+
+/// Per-event index entry with source offsets and a parsed timestamp for analytics.
 #[derive(Debug, Clone, Copy)]
 pub struct EventIndexEntry {
     pub event_index: u64,
@@ -74,6 +173,7 @@ pub struct EventIndexEntry {
     /// Number of raw lines grouped into this event (> 1 for multiline stack traces).
     pub line_count: u32,
     pub severity: LogSeverity,
+    pub time: Option<EventTime>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -131,7 +231,7 @@ pub enum EventSearchMode {
     Regex,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EventFilterSpec {
     /// Empty means all severities are included.
     #[serde(default)]
@@ -142,11 +242,24 @@ pub struct EventFilterSpec {
     pub mode: EventSearchMode,
     #[serde(default)]
     pub case_sensitive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_range: Option<EventTimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<EventHour>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facets: Vec<EventFacet>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numeric: Vec<EventNumericRange>,
 }
 
 impl EventFilterSpec {
     pub fn is_empty(&self) -> bool {
-        self.severities.is_empty() && self.query.as_deref().map(|q| q.is_empty()).unwrap_or(true)
+        self.severities.is_empty()
+            && self.query.as_deref().unwrap_or("").is_empty()
+            && self.time_range.is_none()
+            && self.hour.is_none()
+            && self.facets.is_empty()
+            && self.numeric.is_empty()
     }
 }
 
@@ -167,6 +280,8 @@ pub struct EventSearchOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ParsedLogLine {
     pub timestamp: Option<String>,
+    #[serde(skip)]
+    pub time: Option<EventTime>,
     pub severity: LogSeverity,
     pub message: String,
     pub fields: BTreeMap<String, String>,
