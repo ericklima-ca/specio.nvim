@@ -25,7 +25,7 @@
     {
       "protocol_version": 1,
       "client_name": "specio.nvim",
-      "client_version": "0.1.0"
+      "client_version": "0.2.0"
     }
     ```
   - Response result:
@@ -34,7 +34,7 @@
       "protocol_version": 1,
       "min_supported_version": 1,
       "max_supported_version": 1,
-      "core_version": "0.1.0",
+      "core_version": "0.2.0",
       "capabilities": {
         "formats": ["csv", "tsv", "json", "jsonl", "ndjson", "xlsx", "log"],
         "views": ["table", "tree", "workbook", "events", "raw"],
@@ -60,6 +60,7 @@
           "workbook.sheet_layout",
           "workbook.presentation",
           "events.viewport",
+          "events.analytics",
           "events.inspect",
           "events.set_filter",
           "events.search",
