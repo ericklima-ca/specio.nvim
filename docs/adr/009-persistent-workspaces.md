@@ -66,8 +66,7 @@ a new `session_id` from a restarted core whose IDs can collide with other worksp
 ## Consequences
 
 - Workspaces fit into bufferline, buffer pickers and `:ls` with no integration code.
-- `:Specio switch` (`gw`) is a lightweight picker (`vim.ui.select`, or Snacks / Telescope when
-  installed, set by `ui.picker`) for users who want only Specio workspaces listed.
+- `:Specio switch` (`gw`) lists Specio workspaces in the plugin's native selector.
 - Listed `specio://` buffers appear in `:ls`; users who never return to datasets close them with `q`.
 - `ui.layout` defaults to `"current"`, opening workspaces in place like `:edit` instead of
   spawning a new tab per file (`"tab"`, `"split"`, `"vsplit"`, and `"float"` remain supported).

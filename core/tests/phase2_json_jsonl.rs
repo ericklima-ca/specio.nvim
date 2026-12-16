@@ -182,7 +182,10 @@ fn isolates_malformed_jsonl_records_and_inspects_individual_records_as_tree() {
 
     assert_eq!(snap.format, "jsonl");
     assert_eq!(snap.default_view, "table");
-    assert_eq!(snap.available_views, vec!["table", "tree", "events", "raw"]);
+    assert_eq!(
+        snap.available_views,
+        vec!["table", "tree", "events", "analytics", "raw"]
+    );
     let tm = snap.table_meta.as_ref().unwrap();
     assert_eq!(tm.total_rows, 3);
     assert_eq!(tm.ragged_rows, 1); // 1 malformed record

@@ -1,0 +1,145 @@
+editor 100x25  window 100x22
+-- lines --
+  1| ≋ SPECIO  application.log                                                             LOG  EVENTS |
+  2| 16 events · 3 errors · 3 warnings|
+  3| LINE  TIME      LEVEL  MESSAGE                                                                    |
+  4|───────────────────────────────────────────────────────────────────────────────────────────────────|
+  5|    1  14:19:58  INFO   [boot] Starting specio-api v2.4.1 (env=production, workers=8)|
+  6|    2  14:19:58  DEBUG  [config] Loaded TLS certificates from /etc/specio/certs/server.pem|
+  7|    3  14:19:59  INFO   [db] Connected to primary PostgreSQL pool (max_conns=32, latency=4ms)|
+  8|    4  14:20:01  TRACE  [http] GET /healthz -> 200 OK (0.4ms)|
+  9|    5  14:20:03  INFO   [auth] Issued session token for user=alice@specio.dev (role=admin)|
+ 10|    6  14:20:06  WARN   [cache] Redis cache miss ratio reached 38.4% (threshold=30.0%)|
+ 11|▎   7  14:20:08  ERROR  [orders] Failed to persist order #ORD-99412: database pool timeou… ▶ 4 more|
+ 12|   12  14:20:09  WARN   [orders] Retrying order #ORD-99412 via read-write failover replica (attemp…|
+ 13|   13  14:20:09  INFO   [orders] Order #ORD-99412 committed on retry (latency=514ms)|
+ 14|   14  14:20:11  WARN   Slow checkout query detected {+}|
+ 15|   15  14:20:12  INFO   Export job completed {+}|
+ 16|   16  —         LOG    Unstructured diagnostic note: fallback worker GC cycle reclaimed 128 MiB i…|
+ 17|▎  17  14:20:15  ERROR  [billing] Webhook signature verification failed for stripe_evt_88… ▶ 2 more|
+ 18|▎  20  14:20:18  FATAL  [worker-3] Unrecoverable out-of-memory panic in PDF renderer subp… ▶ 3 more|
+ 19|   24  14:20:19  INFO   [supervisor] Respawned worker-3 cleanly (pid=49102, memory_limit=512MiB)|
+ 20|───────────────────────────────────────────────────────────────────────────────────────────────────|
+ 21| Event 7 / 16 · standard|
+ 22| Space Follow  f Filter  ]e Next error  Enter Inspect  A Analytics  / Search             ? Actions |
+-- marks (line start-end group priority) --
+  1   0-13  SpecioTitle p110
+  1   0-101 SpecioChrome p85
+  1  13-28  SpecioText p110
+  1  89-92  SpecioStatus p110
+  1  94-100 SpecioBadge p110
+  2   1-10  SpecioText p110
+  2  10-14  SpecioStatus p110
+  2  14-22  SpecioLevelError p110
+  2  22-26  SpecioStatus p110
+  2  26-36  SpecioLevelWarn p110
+  3   0-31  SpecioHeader p110
+  3   0-99  SpecioColumnBar p85
+  4   0-297 SpecioSeparator p100
+  5   0-1   SpecioLevelError p120
+  5   1-5   SpecioRowNumber p115
+  5   7-15  SpecioTypeDate p115
+  5  17-22  SpecioLevelInfo p120
+  5  24-85  SpecioEventMessage p110
+  6   0-1   SpecioLevelError p120
+  6   1-5   SpecioRowNumber p115
+  6   7-15  SpecioTypeDate p115
+  6  17-22  SpecioLevelDebug p120
+  6  24-90  SpecioEventMessage p110
+  7   0-1   SpecioLevelError p120
+  7   1-5   SpecioRowNumber p115
+  7   7-15  SpecioTypeDate p115
+  7  17-22  SpecioLevelInfo p120
+  7  24-93  SpecioEventMessage p110
+  8   0-1   SpecioLevelError p120
+  8   1-5   SpecioRowNumber p115
+  8   7-15  SpecioTypeDate p115
+  8  17-22  SpecioLevelTrace p120
+  8  24-61  SpecioEventMessage p110
+  9   0-1   SpecioLevelError p120
+  9   1-5   SpecioRowNumber p115
+  9   7-15  SpecioTypeDate p115
+  9  17-22  SpecioLevelInfo p120
+  9  24-90  SpecioEventMessage p110
+ 10   0-1   SpecioLevelError p120
+ 10   1-5   SpecioRowNumber p115
+ 10   7-15  SpecioTypeDate p115
+ 10  17-22  SpecioLevelWarn p120
+ 10  24-86  SpecioEventMessage p110
+ 11   0-3   SpecioLevelError p120
+ 11   0-105 SpecioRowActive p95
+ 11   3-7   SpecioRowHeaderActive p115
+ 11   9-17  SpecioTypeDate p115
+ 11  19-24  SpecioLevelError p120
+ 11  26-94  SpecioEventMessage p110
+ 11  91-94  SpecioTruncated p120
+ 11  94-105 SpecioTreeToggle p120
+ 12   0-1   SpecioLevelError p120
+ 12   1-5   SpecioRowNumber p115
+ 12   7-15  SpecioTypeDate p115
+ 12  17-22  SpecioLevelWarn p120
+ 12  24-101 SpecioEventMessage p110
+ 12  98-101 SpecioTruncated p120
+ 13   0-1   SpecioLevelError p120
+ 13   1-5   SpecioRowNumber p115
+ 13   7-15  SpecioTypeDate p115
+ 13  17-22  SpecioLevelInfo p120
+ 13  24-84  SpecioEventMessage p110
+ 14   0-1   SpecioLevelError p120
+ 14   1-5   SpecioRowNumber p115
+ 14   7-15  SpecioTypeDate p115
+ 14  17-22  SpecioLevelWarn p120
+ 14  24-52  SpecioEventMessage p110
+ 14  52-56  SpecioTreePath p115
+ 15   0-1   SpecioLevelError p120
+ 15   1-5   SpecioRowNumber p115
+ 15   7-15  SpecioTypeDate p115
+ 15  17-22  SpecioLevelInfo p120
+ 15  24-44  SpecioEventMessage p110
+ 15  44-48  SpecioTreePath p115
+ 16   0-1   SpecioLevelError p120
+ 16   1-5   SpecioRowNumber p115
+ 16   7-17  SpecioTypeNull p115
+ 16  19-24  SpecioLevelUnknown p120
+ 16  26-103 SpecioEventMessage p110
+ 16 100-103 SpecioTruncated p120
+ 17   0-3   SpecioLevelError p120
+ 17   3-7   SpecioRowNumber p115
+ 17   9-17  SpecioTypeDate p115
+ 17  19-24  SpecioLevelError p120
+ 17  26-94  SpecioEventMessage p110
+ 17  91-94  SpecioTruncated p120
+ 17  94-105 SpecioTreeToggle p120
+ 18   0-3   SpecioLevelError p120
+ 18   3-7   SpecioRowNumber p115
+ 18   9-17  SpecioTypeDate p115
+ 18  19-24  SpecioLevelFatal p120
+ 18  26-94  SpecioEventMessage p110
+ 18  91-94  SpecioTruncated p120
+ 18  94-105 SpecioTreeToggle p120
+ 19   0-1   SpecioLevelError p120
+ 19   1-5   SpecioRowNumber p115
+ 19   7-15  SpecioTypeDate p115
+ 19  17-22  SpecioLevelInfo p120
+ 19  24-96  SpecioEventMessage p110
+ 20   0-297 SpecioSeparator p100
+ 21   1-13  SpecioText p110
+ 21  13-17  SpecioStatus p110
+ 21  17-25  SpecioStatus p110
+ 22   0-99  SpecioChrome p85
+ 22   1-6   SpecioHintKey p110
+ 22   6-13  SpecioHintDesc p110
+ 22  15-16  SpecioHintKey p110
+ 22  16-23  SpecioHintDesc p110
+ 22  25-27  SpecioHintKey p110
+ 22  27-38  SpecioHintDesc p110
+ 22  40-45  SpecioHintKey p110
+ 22  45-53  SpecioHintDesc p110
+ 22  55-56  SpecioHintKey p110
+ 22  56-66  SpecioHintDesc p110
+ 22  68-69  SpecioHintKey p110
+ 22  69-76  SpecioHintDesc p110
+ 22  89-90  SpecioHintKey p110
+ 22  90-98  SpecioHintDesc p110
+-- cursor --
+line 11 col 0  topline 1 leftcol 0

@@ -1,0 +1,77 @@
+editor 80x24  window 80x21
+-- lines --
+  1| ◇ SPECIO  api_response.json                                        JSON  TREE |
+  2| $ / user|
+  3| ▼ root                          Object (6)|
+  4| │   request_id                  "req_01JFK9X2A4"|
+  5| │   status                      "ok"|
+  6| │ ▶ user                        Object (9)|
+  7| │ ▶ workspace                   Object (4)|
+  8| │ ▶ recent_events               Array (3)|
+  9| │ ▶ metadata                    Object (4)|
+ 10||
+ 11||
+ 12||
+ 13||
+ 14||
+ 15||
+ 16||
+ 17||
+ 18||
+ 19|───────────────────────────────────────────────────────────────────────────────|
+ 20| object · Line 4 · 4 / 7 visible|
+ 21| Space Toggle  gp Pointer  Y Copy subtree  Enter Inspect             ? Actions |
+-- marks (line start-end group priority) --
+  1   0-13  SpecioTitle p110
+  1   0-81  SpecioChrome p85
+  1  13-30  SpecioText p110
+  1  70-74  SpecioStatus p110
+  1  76-80  SpecioBadge p110
+  2   1-9   SpecioBreadcrumb p110
+  3   0-1   SpecioIndent p105
+  3   1-5   SpecioTreeToggle p115
+  3   5-9   SpecioTitle p115
+  3  35-45  SpecioTypeContainer p115
+  4   0-5   SpecioIndent p105
+  4   7-17  SpecioTreeKey p115
+  4  35-51  SpecioTypeString p115
+  5   0-5   SpecioIndent p105
+  5   7-13  SpecioTreeKey p115
+  5  35-39  SpecioTypeString p115
+  6   0-5   SpecioIndent p105
+  6   0-47  SpecioRowActive p95
+  6   5-9   SpecioTreeToggle p115
+  6   9-13  SpecioTreeKey p115
+  6   9-13  SpecioCellActive p145
+  6  37-47  SpecioTypeContainer p115
+  7   0-5   SpecioIndent p105
+  7   5-9   SpecioTreeToggle p115
+  7   9-18  SpecioTreeKey p115
+  7  37-47  SpecioTypeContainer p115
+  8   0-5   SpecioIndent p105
+  8   5-9   SpecioTreeToggle p115
+  8   9-22  SpecioTreeKey p115
+  8  37-46  SpecioTypeContainer p115
+  9   0-5   SpecioIndent p105
+  9   5-9   SpecioTreeToggle p115
+  9   9-17  SpecioTreeKey p115
+  9  37-47  SpecioTypeContainer p115
+ 19   0-237 SpecioSeparator p100
+ 20   1-7   SpecioBreadcrumb p110
+ 20   7-11  SpecioStatus p110
+ 20  11-17  SpecioStatus p110
+ 20  17-21  SpecioStatus p110
+ 20  21-34  SpecioStatus p110
+ 21   0-79  SpecioChrome p85
+ 21   1-6   SpecioHintKey p110
+ 21   6-13  SpecioHintDesc p110
+ 21  15-17  SpecioHintKey p110
+ 21  17-25  SpecioHintDesc p110
+ 21  27-28  SpecioHintKey p110
+ 21  28-41  SpecioHintDesc p110
+ 21  43-48  SpecioHintKey p110
+ 21  48-56  SpecioHintDesc p110
+ 21  69-70  SpecioHintKey p110
+ 21  70-78  SpecioHintDesc p110
+-- cursor --
+line 6 col 0  topline 1 leftcol 0

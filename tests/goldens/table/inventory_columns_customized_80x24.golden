@@ -1,16 +1,16 @@
 editor 80x24  window 80x21
 -- lines --
-  1| Specio / inventory.csv                                                  TABLE |
-  2|───────────────────────────────────────────────────────────────────────────────|
-  3|   #  Product              SKU            Stock    Price  Active  RestockDate ▶|
-  4|───────────────────────────────────────────────────────────────────────────────|
-  5|   1  Laptop Pro 14        00101            120  1299.99  true    2026-11-15 |
-  6|   2  4K Monitor           00102             84   349.50  true    2026-11-20 |
-  7|   3  Mechanical Keyboard  00103            210    89.00  true    2026-11-22 |
-  8|   4  Wireless Mouse       00104              0    39.95  false   2026-10-01 |
-  9|   5  USB-C Dock           00105             45   149.00  true    2026-11-28 |
- 10|   6  Studio Headset       00106             15    59.00  false   2026-11-05 |
- 11|   7  Desk Mat             00107            300    24.50  true    2026-12-01 |
+  1| ▦ SPECIO  inventory.csv                                            CSV  TABLE |
+  2|   #  ᴀ Product            ᴀ SKU         # Stock  ½ Price  ✓ Active ▶          |
+  3|   1  Laptop Pro 14        00101             120  1299.99  true    |
+  4|   2  4K Monitor           00102              84   349.50  true    |
+  5|   3  Mechanical Keyboard  00103             210    89.00  true    |
+  6|   4  Wireless Mouse       00104               0    39.95  false   |
+  7|   5  USB-C Dock           00105              45   149.00  true    |
+  8|   6  Studio Headset       00106              15    59.00  false   |
+  9|   7  Desk Mat             00107             300    24.50  true    |
+ 10||
+ 11||
  12||
  13||
  14||
@@ -19,74 +19,78 @@ editor 80x24  window 80x21
  17||
  18||
  19|───────────────────────────────────────────────────────────────────────────────|
- 20| Row 1 / 7 · Col 2/7 (SKU:string) · No filters|
- 21| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+ 20| Row 1 / 7 · Col 2/7 (SKU:string) · Read-only|
+ 21| / Search  f Filter  s Sort  Enter Inspect  gw Workspaces            ? Actions |
 -- marks (line start-end group priority) --
-  1   0-23  SpecioTitle p110
-  1  73-79  SpecioBadge p120
-  2   0-237 SpecioSeparator p100
-  3   1-4   SpecioRowNumber p110
-  3   6-25  SpecioHeader p115
-  3  27-39  SpecioHeaderActive p115
-  3  41-47  SpecioHeader p115
-  3  49-56  SpecioHeader p115
-  3  58-64  SpecioHeader p115
-  3  66-77  SpecioHeader p115
-  3  77-81  SpecioStatus p110
-  4   0-237 SpecioSeparator p100
-  5   0-77  SpecioRowActive p90
+  1   0-13  SpecioTitle p110
+  1   0-81  SpecioChrome p85
+  1  13-26  SpecioText p110
+  1  70-73  SpecioStatus p110
+  1  75-80  SpecioBadge p110
+  2   0-88  SpecioColumnBar p85
+  2   1-4   SpecioRowNumber p110
+  2   6-9   SpecioColumnType p116
+  2   6-27  SpecioHeader p115
+  2  29-32  SpecioColumnType p116
+  2  29-43  SpecioHeaderActive p115
+  2  45-46  SpecioColumnType p116
+  2  45-52  SpecioHeader p115
+  2  54-56  SpecioColumnType p116
+  2  54-62  SpecioHeader p115
+  2  64-67  SpecioColumnType p116
+  2  64-74  SpecioHeader p115
+  2  74-78  SpecioStatus p110
+  3   0-67  SpecioRowActive p90
+  3   1-4   SpecioRowNumber p105
+  3   6-25  SpecioTypeString p110
+  3  27-39  SpecioTypeString p110
+  3  27-39  SpecioCellActive p150
+  3  41-48  SpecioTypeNumber p110
+  3  50-57  SpecioTypeFloat p110
+  3  59-67  SpecioTypeTrue p110
+  4   1-4   SpecioRowNumber p105
+  4   6-25  SpecioTypeString p110
+  4  27-39  SpecioTypeString p110
+  4  41-48  SpecioTypeNumber p110
+  4  50-57  SpecioTypeFloat p110
+  4  59-67  SpecioTypeTrue p110
   5   1-4   SpecioRowNumber p105
   5   6-25  SpecioTypeString p110
   5  27-39  SpecioTypeString p110
-  5  27-39  SpecioCellActive p150
-  5  41-47  SpecioTypeNumber p110
-  5  49-56  SpecioTypeFloat p110
-  5  58-64  SpecioTypeBoolean p110
-  5  66-77  SpecioTypeDate p110
+  5  41-48  SpecioTypeNumber p110
+  5  50-57  SpecioTypeFloat p110
+  5  59-67  SpecioTypeTrue p110
   6   1-4   SpecioRowNumber p105
   6   6-25  SpecioTypeString p110
   6  27-39  SpecioTypeString p110
-  6  41-47  SpecioTypeNumber p110
-  6  49-56  SpecioTypeFloat p110
-  6  58-64  SpecioTypeBoolean p110
-  6  66-77  SpecioTypeDate p110
+  6  41-48  SpecioTypeNumber p110
+  6  50-57  SpecioTypeFloat p110
+  6  59-67  SpecioTypeFalse p110
   7   1-4   SpecioRowNumber p105
   7   6-25  SpecioTypeString p110
   7  27-39  SpecioTypeString p110
-  7  41-47  SpecioTypeNumber p110
-  7  49-56  SpecioTypeFloat p110
-  7  58-64  SpecioTypeBoolean p110
-  7  66-77  SpecioTypeDate p110
+  7  41-48  SpecioTypeNumber p110
+  7  50-57  SpecioTypeFloat p110
+  7  59-67  SpecioTypeTrue p110
   8   1-4   SpecioRowNumber p105
   8   6-25  SpecioTypeString p110
   8  27-39  SpecioTypeString p110
-  8  41-47  SpecioTypeNumber p110
-  8  49-56  SpecioTypeFloat p110
-  8  58-64  SpecioTypeBoolean p110
-  8  66-77  SpecioTypeDate p110
+  8  41-48  SpecioTypeNumber p110
+  8  50-57  SpecioTypeFloat p110
+  8  59-67  SpecioTypeFalse p110
   9   1-4   SpecioRowNumber p105
   9   6-25  SpecioTypeString p110
   9  27-39  SpecioTypeString p110
-  9  41-47  SpecioTypeNumber p110
-  9  49-56  SpecioTypeFloat p110
-  9  58-64  SpecioTypeBoolean p110
-  9  66-77  SpecioTypeDate p110
- 10   1-4   SpecioRowNumber p105
- 10   6-25  SpecioTypeString p110
- 10  27-39  SpecioTypeString p110
- 10  41-47  SpecioTypeNumber p110
- 10  49-56  SpecioTypeFloat p110
- 10  58-64  SpecioTypeBoolean p110
- 10  66-77  SpecioTypeDate p110
- 11   1-4   SpecioRowNumber p105
- 11   6-25  SpecioTypeString p110
- 11  27-39  SpecioTypeString p110
- 11  41-47  SpecioTypeNumber p110
- 11  49-56  SpecioTypeFloat p110
- 11  58-64  SpecioTypeBoolean p110
- 11  66-77  SpecioTypeDate p110
+  9  41-48  SpecioTypeNumber p110
+  9  50-57  SpecioTypeFloat p110
+  9  59-67  SpecioTypeTrue p110
  19   0-237 SpecioSeparator p100
- 20   0-48  SpecioStatus p110
+ 20   1-10  SpecioText p110
+ 20  10-14  SpecioStatus p110
+ 20  14-34  SpecioBreadcrumb p110
+ 20  34-38  SpecioStatus p110
+ 20  38-47  SpecioStatus p110
+ 21   0-79  SpecioChrome p85
  21   1-2   SpecioHintKey p110
  21   2-9   SpecioHintDesc p110
  21  11-12  SpecioHintKey p110
@@ -95,13 +99,9 @@ editor 80x24  window 80x21
  21  22-27  SpecioHintDesc p110
  21  29-34  SpecioHintKey p110
  21  34-42  SpecioHintDesc p110
- 21  44-45  SpecioHintKey p110
- 21  45-52  SpecioHintDesc p110
- 21  54-55  SpecioHintKey p110
- 21  55-60  SpecioHintDesc p110
- 21  62-64  SpecioHintKey p110
- 21  64-71  SpecioHintDesc p110
- 21  73-74  SpecioHintKey p110
- 21  74-79  SpecioHintDesc p110
+ 21  44-46  SpecioHintKey p110
+ 21  46-57  SpecioHintDesc p110
+ 21  69-70  SpecioHintKey p110
+ 21  70-78  SpecioHintDesc p110
 -- cursor --
-line 5 col 27  topline 1 leftcol 0
+line 3 col 27  topline 1 leftcol 0

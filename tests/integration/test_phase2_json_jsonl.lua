@@ -78,7 +78,7 @@ h.describe("Phase 2: End-to-end JSON and JSONL vertical slice", function()
     )
 
     local rendered = table.concat(vim.api.nvim_buf_get_lines(sess.workspace.buf, 0, -1, false), "\n")
-    h.assert.matches(rendered, "Specio / api_response%.json")
+    h.assert.matches(rendered, "SPECIO%s+api_response%.json")
     h.assert.matches(rendered, "TREE")
     h.assert.matches(rendered, "workspace")
 

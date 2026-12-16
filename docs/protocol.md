@@ -272,7 +272,19 @@ coordinates are returned by `table.inspect_cell`.
   multiline event / stack trace, parsed structured `fields`, raw event bytes, and 1-based source
   coordinates.
 - `events.set_filter`: Params `{ "session_id", "severities": [...], "query", "mode": "plain" | "regex", "case_sensitive": false }`.
-  Severity-only filters execute directly against the compact in-memory event index with zero disk I/O.
+  Optional chart predicates intersect these filters. Pass `time_range` as `{basis, start, end}` with
+  seconds and an exclusive end, `hour` as `{basis, weekday?, hour}` with Monday as zero, `facets`
+  as `[{field?, value, pattern?}]` (omit field for error messages), or `numeric` as
+  `[{field, min, max, inclusive?}]`. Time basis is `utc` or `clock`. Indexed time and severity
+  predicates use no disk reads.
+- `events.analytics`: Params `{session_id, options?: {buckets?, interval?, field?, metric?, patterns?}}`.
+  `interval` is the minimum bucket size in seconds. The cancellable request returns
+  `{source_revision, view_revision, events_meta, chart}` for the active event filters.
+  `chart` includes severity counts, comparable timestamp bounds and basis, time buckets (each
+  with up to three `preview_rows` indices in the filtered Event Stream), a heatmap,
+  structured field discovery, error and field rankings, metric statistics, and histogram sample counts.
+  The cache extends from newly indexed matching events during append and resets on source rotation,
+  filter changes, or different aggregation options.
 - `events.search`: Params `{ "session_id", "query", "mode", "case_sensitive", "max_matches" }`.
 - `events.jump_severity`: Params `{ "session_id", "from_view_index", "forward": true, "severities": ["error", "fatal"] }`.
   Locates next/previous matching severity index directly from the in-memory event index.

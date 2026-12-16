@@ -1,17 +1,17 @@
 editor 120x30  window 120x27
 -- lines --
-  1| Specio / edge_cases.csv                                                                                         TABLE |
-  2|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
-  3|   #  code    label                          value                       value_2  flag    date       ▶|
-  4|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
-  5|   1  00007   Leading zeros preserved                                 0      0.0  false   2026-01-01|
-  6|   2  00123   Explicit unquoted null         null                            100  true    2026-02-14|
-  7|   3  00456   Quoted string null             null                             20  false   2026-03-30|
-  8|   4  00789   Empty string field             ""                                5  true    2026-04-15|
-  9|   5  00999   Short ragged row                                       42  ∅        ∅       ∅         |
- 10|   6  01000   Extra column row                                       99     12.5  true    2026-05-01|
- 11|   7  01001   Large int (>i64 stays string)  99999999999999999999999999  3.14159  false   2026-06-21|
- 12|   8  01002   Special tokens stay string     inf                         NaN      true    2026-07-04|
+  1| ▦ SPECIO  edge_cases.csv                                                                                   CSV  TABLE |
+  2|   #  ᴀ code  ᴀ label                        ◈ value                     ◈ value_2  ✓ flag  ▣ date     ▶               |
+  3|   1  00007   Leading zeros preserved                                 0        0.0  false   2026-01-01|
+  4|   2  00123   Explicit unquoted null         null                              100  true    2026-02-14|
+  5|   3  00456   Quoted string null             null                               20  false   2026-03-30|
+  6|   4  00789   Empty string field             ""                                  5  true    2026-04-15|
+  7|   5  00999   Short ragged row                                       42  ∅          ∅       ∅         |
+  8|   6  01000   Extra column row                                       99       12.5  true    2026-05-01|
+  9|   7  01001   Large int (>i64 stays string)  99999999999999999999999999    3.14159  false   2026-06-21|
+ 10|   8  01002   Special tokens stay string     inf                         NaN        true    2026-07-04|
+ 11||
+ 12||
  13||
  14||
  15||
@@ -25,81 +25,94 @@ editor 120x30  window 120x27
  23||
  24||
  25|───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
- 26| Row 1 / 8 · Col 1/8 (code:string) · No filters|
- 27| / Search  f Filter  s Sort  Enter Inspect  v Select  y Copy  gd Source  ? Help|
+ 26| Row 1 / 8 · Col 1/8 (code:string) · Read-only|
+ 27| / Search  f Filter  s Sort  Enter Inspect  gw Workspaces                                                    ? Actions |
 -- marks (line start-end group priority) --
-  1   0-24  SpecioTitle p110
-  1 113-119 SpecioBadge p120
-  2   0-357 SpecioSeparator p100
-  3   1-4   SpecioRowNumber p110
-  3   6-12  SpecioHeaderActive p115
-  3  14-43  SpecioHeader p115
-  3  45-71  SpecioHeader p115
-  3  73-80  SpecioHeader p115
-  3  82-88  SpecioHeader p115
-  3  90-100 SpecioHeader p115
-  3 100-104 SpecioStatus p110
-  4   0-357 SpecioSeparator p100
-  5   0-100 SpecioRowActive p90
+  1   0-13  SpecioTitle p110
+  1   0-121 SpecioChrome p85
+  1  13-27  SpecioText p110
+  1 110-113 SpecioStatus p110
+  1 115-120 SpecioBadge p110
+  2   0-133 SpecioColumnBar p85
+  2   1-4   SpecioRowNumber p110
+  2   6-9   SpecioColumnType p116
+  2   6-14  SpecioHeaderActive p115
+  2  16-19  SpecioColumnType p116
+  2  16-47  SpecioHeader p115
+  2  49-52  SpecioColumnType p116
+  2  49-77  SpecioHeader p115
+  2  79-82  SpecioColumnType p116
+  2  79-90  SpecioHeader p115
+  2  92-95  SpecioColumnType p116
+  2  92-100 SpecioHeader p115
+  2 102-105 SpecioColumnType p116
+  2 102-114 SpecioHeader p115
+  2 114-118 SpecioStatus p110
+  3   0-102 SpecioRowActive p90
+  3   1-4   SpecioRowNumber p105
+  3   6-12  SpecioTypeString p110
+  3   6-12  SpecioCellActive p150
+  3  14-43  SpecioTypeString p110
+  3  45-71  SpecioTypeNumber p110
+  3  73-82  SpecioTypeFloat p110
+  3  84-90  SpecioTypeFalse p110
+  3  92-102 SpecioTypeDate p110
+  4   1-4   SpecioRowNumber p105
+  4   6-12  SpecioTypeString p110
+  4  14-43  SpecioTypeString p110
+  4  45-71  SpecioTypeNull p110
+  4  73-82  SpecioTypeNumber p110
+  4  84-90  SpecioTypeTrue p110
+  4  92-102 SpecioTypeDate p110
   5   1-4   SpecioRowNumber p105
   5   6-12  SpecioTypeString p110
-  5   6-12  SpecioCellActive p150
   5  14-43  SpecioTypeString p110
-  5  45-71  SpecioTypeNumber p110
-  5  73-80  SpecioTypeFloat p110
-  5  82-88  SpecioTypeBoolean p110
-  5  90-100 SpecioTypeDate p110
+  5  45-71  SpecioTypeString p110
+  5  73-82  SpecioTypeNumber p110
+  5  84-90  SpecioTypeFalse p110
+  5  92-102 SpecioTypeDate p110
   6   1-4   SpecioRowNumber p105
   6   6-12  SpecioTypeString p110
   6  14-43  SpecioTypeString p110
-  6  45-71  SpecioTypeNull p110
-  6  73-80  SpecioTypeNumber p110
-  6  82-88  SpecioTypeBoolean p110
-  6  90-100 SpecioTypeDate p110
+  6  45-71  SpecioTypeEmpty p110
+  6  73-82  SpecioTypeNumber p110
+  6  84-90  SpecioTypeTrue p110
+  6  92-102 SpecioTypeDate p110
   7   1-4   SpecioRowNumber p105
   7   6-12  SpecioTypeString p110
   7  14-43  SpecioTypeString p110
-  7  45-71  SpecioTypeString p110
-  7  73-80  SpecioTypeNumber p110
-  7  82-88  SpecioTypeBoolean p110
-  7  90-100 SpecioTypeDate p110
+  7  45-71  SpecioTypeNumber p110
+  7  73-84  SpecioTypeMissing p110
+  7  86-94  SpecioTypeMissing p110
+  7  96-108 SpecioTypeMissing p110
   8   1-4   SpecioRowNumber p105
   8   6-12  SpecioTypeString p110
   8  14-43  SpecioTypeString p110
-  8  45-71  SpecioTypeEmpty p110
-  8  73-80  SpecioTypeNumber p110
-  8  82-88  SpecioTypeBoolean p110
-  8  90-100 SpecioTypeDate p110
+  8  45-71  SpecioTypeNumber p110
+  8  73-82  SpecioTypeFloat p110
+  8  84-90  SpecioTypeTrue p110
+  8  92-102 SpecioTypeDate p110
   9   1-4   SpecioRowNumber p105
   9   6-12  SpecioTypeString p110
   9  14-43  SpecioTypeString p110
-  9  45-71  SpecioTypeNumber p110
-  9  73-82  SpecioTypeMissing p110
-  9  84-92  SpecioTypeMissing p110
-  9  94-106 SpecioTypeMissing p110
+  9  45-71  SpecioTypeString p110
+  9  73-82  SpecioTypeFloat p110
+  9  84-90  SpecioTypeFalse p110
+  9  92-102 SpecioTypeDate p110
  10   1-4   SpecioRowNumber p105
  10   6-12  SpecioTypeString p110
  10  14-43  SpecioTypeString p110
- 10  45-71  SpecioTypeNumber p110
- 10  73-80  SpecioTypeFloat p110
- 10  82-88  SpecioTypeBoolean p110
- 10  90-100 SpecioTypeDate p110
- 11   1-4   SpecioRowNumber p105
- 11   6-12  SpecioTypeString p110
- 11  14-43  SpecioTypeString p110
- 11  45-71  SpecioTypeString p110
- 11  73-80  SpecioTypeFloat p110
- 11  82-88  SpecioTypeBoolean p110
- 11  90-100 SpecioTypeDate p110
- 12   1-4   SpecioRowNumber p105
- 12   6-12  SpecioTypeString p110
- 12  14-43  SpecioTypeString p110
- 12  45-71  SpecioTypeString p110
- 12  73-80  SpecioTypeString p110
- 12  82-88  SpecioTypeBoolean p110
- 12  90-100 SpecioTypeDate p110
+ 10  45-71  SpecioTypeString p110
+ 10  73-82  SpecioTypeString p110
+ 10  84-90  SpecioTypeTrue p110
+ 10  92-102 SpecioTypeDate p110
  25   0-357 SpecioSeparator p100
- 26   0-49  SpecioStatus p110
+ 26   1-10  SpecioText p110
+ 26  10-14  SpecioStatus p110
+ 26  14-35  SpecioBreadcrumb p110
+ 26  35-39  SpecioStatus p110
+ 26  39-48  SpecioStatus p110
+ 27   0-119 SpecioChrome p85
  27   1-2   SpecioHintKey p110
  27   2-9   SpecioHintDesc p110
  27  11-12  SpecioHintKey p110
@@ -108,13 +121,9 @@ editor 120x30  window 120x27
  27  22-27  SpecioHintDesc p110
  27  29-34  SpecioHintKey p110
  27  34-42  SpecioHintDesc p110
- 27  44-45  SpecioHintKey p110
- 27  45-52  SpecioHintDesc p110
- 27  54-55  SpecioHintKey p110
- 27  55-60  SpecioHintDesc p110
- 27  62-64  SpecioHintKey p110
- 27  64-71  SpecioHintDesc p110
- 27  73-74  SpecioHintKey p110
- 27  74-79  SpecioHintDesc p110
+ 27  44-46  SpecioHintKey p110
+ 27  46-57  SpecioHintDesc p110
+ 27 109-110 SpecioHintKey p110
+ 27 110-118 SpecioHintDesc p110
 -- cursor --
-line 5 col 6  topline 1 leftcol 0
+line 3 col 6  topline 1 leftcol 0

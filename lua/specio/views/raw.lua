@@ -1,5 +1,8 @@
 local config = require("specio.config")
-local help_ui = require("specio.ui.help")
+local modal = require("specio.ui.modal")
+local actions = require("specio.actions.registry")
+local action_context = require("specio.actions.context")
+local chrome = require("specio.ui.chrome")
 local layout = require("specio.ui.layout")
 local protocol = require("specio.core.protocol")
 local text = require("specio.utils.text")
@@ -34,8 +37,8 @@ function RawView:_metrics()
   local win_w, win_h = layout.window_dimensions(win)
   local header_lines = 2
   local footer_lines = 0
-  if cfg.ui.show_status or cfg.ui.show_help then
-    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (cfg.ui.show_help and 1 or 0)
+  if cfg.ui.show_status or chrome.show_hints() then
+    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (chrome.show_hints() and 1 or 0)
   end
   local body_h = math.max(1, win_h - header_lines - footer_lines)
   return body_h, win_w, header_lines
@@ -125,13 +128,7 @@ function RawView:render()
     end
   end
 
-  local title = " Specio / " .. (self.session.name or "Untitled")
-  local badge = (self.session.stale and (g.stale .. "  ") or "") .. "RAW "
-  local gap = string.rep(" ", math.max(1, win_w - vim.api.nvim_strwidth(title) - vim.api.nvim_strwidth(badge)))
-  local header_line = title .. gap .. badge
-  table.insert(lines, header_line)
-  mark(0, 0, #title, "SpecioTitle")
-  mark(0, #header_line - #"RAW ", #header_line, "SpecioBadge")
+  chrome.header(lines, mark, self.session, "raw", self.loading and "Loading" or nil, win_w, g)
 
   table.insert(lines, rule)
   mark(1, 0, #rule, "SpecioSeparator")
@@ -157,7 +154,7 @@ function RawView:render()
       local item = idx and self.cached_lines[idx] or nil
       if item then
         local num = text.fit_cell(tostring(item.line_number), num_w, "right", g.ellipsis, false)
-        local body_max = math.max(10, win_w - num_w - 4)
+        local body_max = math.max(0, win_w - num_w - 3)
         local content = text.truncate_display(item.text or "", body_max, g.ellipsis)
         local full = " " .. num .. "  " .. content
         local lidx = #lines
@@ -172,28 +169,18 @@ function RawView:render()
     end
   end
 
-  if cfg.ui.show_status or cfg.ui.show_help then
+  if cfg.ui.show_status or chrome.show_hints() then
     table.insert(lines, rule)
     mark(#lines - 1, 0, #rule, "SpecioSeparator")
     if cfg.ui.show_status then
-      local s = string.format(
-        " Line %s / %s%sRaw (read-only)",
-        text.format_int(self.total_lines > 0 and (self.cursor_line + 1) or 0),
-        text.format_int(self.total_lines),
-        g.sep
-      )
-      table.insert(lines, s)
-      mark(#lines - 1, 0, #s, "SpecioStatus")
+      chrome.status(lines, mark, {
+        { string.format("Line %s / %s", text.format_int(self.total_lines > 0 and (self.cursor_line + 1) or 0),
+          text.format_int(self.total_lines)), "SpecioText" },
+        "Read-only",
+      }, win_w, g)
     end
-    if cfg.ui.show_help then
-      local back_label = vim.tbl_contains(self.session.available_views, "table") and "Table"
-        or (vim.tbl_contains(self.session.available_views, "events") and "Events" or "Tree")
-      local h = string.format(
-        " j/k Scroll  gg/G Top/Bottom  T %s view  r Refresh  ? Help  q Close",
-        back_label
-      )
-      table.insert(lines, h)
-      mark(#lines - 1, 0, #h, "SpecioHintDesc")
+    if chrome.show_hints() then
+      chrome.footer(lines, mark, "raw", self, win_w, g)
     end
   end
 
@@ -244,7 +231,7 @@ function RawView:prompt_goto_line()
   if self.total_lines == 0 then
     return
   end
-  vim.ui.input({
+  modal.input({
     prompt = string.format("Go to line (1..%s): ", text.format_int(self.total_lines)),
   }, function(input)
     if not input or vim.trim(input) == "" then
@@ -261,10 +248,8 @@ end
 
 function RawView:activate()
   local ws = self.session.workspace
-  if ws and ws.buf and vim.api.nvim_buf_is_valid(ws.buf) then
+  if config.get().keymaps.enabled and ws and ws.buf and vim.api.nvim_buf_is_valid(ws.buf) then
     local buf = ws.buf
-    local cfg = config.get()
-    local km = cfg.keymaps
     local function map(lhs, rhs)
       if type(lhs) == "string" and lhs ~= "" then
         vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true })
@@ -292,28 +277,9 @@ function RawView:activate()
         self:jump_to_line(math.max(0, self.total_lines - 1))
       end
     end)
-    map(km.goto_row, function() self:prompt_goto_line() end)
     map("<C-d>", function() self:move(math.max(1, math.floor(self:_metrics() / 2))) end)
     map("<C-u>", function() self:move(-math.max(1, math.floor(self:_metrics() / 2))) end)
-    map("T", function()
-      local target
-      if vim.tbl_contains(self.session.available_views, "table") then
-        target = "table"
-      elseif vim.tbl_contains(self.session.available_views, "events") then
-        target = "events"
-      elseif vim.tbl_contains(self.session.available_views, "tree") then
-        target = "tree"
-      else
-        target = self.session.available_views[1]
-      end
-      if target and target ~= "raw" then
-        self.session:switch_view(target)
-      end
-    end)
-    map(km.workspaces, function() require("specio.ui.switcher").open() end)
-    map(km.refresh, function() self.session:refresh() end)
-    map(km.help, function() help_ui.open("raw") end)
-    map(km.close, function() self.session:close() end)
+    actions.bind(action_context.for_view(self.session, "raw", self))
   end
   self:fetch_if_needed()
 end

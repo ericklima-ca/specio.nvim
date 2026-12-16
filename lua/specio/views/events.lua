@@ -1,5 +1,9 @@
 local config = require("specio.config")
-local help_ui = require("specio.ui.help")
+local modal = require("specio.ui.modal")
+local actions = require("specio.actions.registry")
+local action_context = require("specio.actions.context")
+local chrome = require("specio.ui.chrome")
+local icons = require("specio.ui.icons")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
@@ -82,7 +86,7 @@ end
 ---@param spec table|nil
 ---@return string|nil
 function M.format_filter_badge(spec)
-  if not spec then
+  if type(spec) ~= "table" then
     return nil
   end
   local parts = {}
@@ -101,6 +105,28 @@ function M.format_filter_badge(spec)
     else
       table.insert(parts, '"' .. q .. '"')
     end
+  end
+  if type(spec.time_range) == "table" then
+    local range = spec.time_range
+    local function time_label(value)
+      if range.basis == "clock" then
+        return os.date("!%H:%M:%S", value)
+      end
+      return os.date("!%m-%d %H:%M:%S", value)
+    end
+    parts[#parts + 1] = time_label(range.start) .. " - " .. time_label(range["end"])
+  end
+  if type(spec.hour) == "table" then
+    local days = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+    local day = type(spec.hour.weekday) == "number" and days[spec.hour.weekday + 1] or nil
+    parts[#parts + 1] = (day and day .. " " or "") .. string.format("%02d:00", spec.hour.hour)
+  end
+  for _, facet in ipairs(spec.facets or {}) do
+    local field = type(facet.field) == "string" and facet.field or (facet.pattern and "Error pattern" or "Error")
+    parts[#parts + 1] = field .. "=" .. facet.value
+  end
+  for _, band in ipairs(spec.numeric or {}) do
+    parts[#parts + 1] = string.format("%s %.4g-%.4g", band.field, band.min, band.max)
   end
   if #parts == 0 then
     return nil
@@ -162,8 +188,8 @@ function EventsView:_metrics()
   -- Title (1) + separator (1) + column header (1) + separator (1) = 4 lines
   local header_lines = 4
   local footer_lines = 0
-  if cfg.ui.show_status or cfg.ui.show_help then
-    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (cfg.ui.show_help and 1 or 0)
+  if cfg.ui.show_status or chrome.show_hints() then
+    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (chrome.show_hints() and 1 or 0)
   end
   local body_h = math.max(1, win_h - header_lines - footer_lines)
   return body_h, win_w, header_lines
@@ -375,6 +401,8 @@ function EventsView:_on_events_appended(params)
     return
   end
 
+  if params.view_revision and params.view_revision < self.session.view_revision then return end
+
   self.session.source_revision = params.source_revision or self.session.source_revision
   self.session.view_revision = params.view_revision or self.session.view_revision
 
@@ -412,8 +440,26 @@ function EventsView:_on_events_appended(params)
   if self.session.active_view == "events" and (not self.session.is_visible or self.session:is_visible()) then
     self:render()
     self:ensure_viewport_loaded()
+  elseif self.session.active_view == "analytics" and self.session:is_visible() then
+    local view = self.session.views.analytics
+    if params.rotated_or_truncated then view:reset() end
+    view:ensure_viewport_loaded()
   else
     self.session.render_dirty = true
+  end
+end
+
+function EventsView:in_event_workspace()
+  return self.session.active_view == "events" or self.session.active_view == "analytics"
+end
+
+function EventsView:paint_current()
+  if self.session.active_view == "analytics" then
+    local view = self.session.views.analytics
+    view:render()
+    view:ensure_viewport_loaded()
+  else
+    self:render()
   end
 end
 
@@ -436,7 +482,7 @@ function EventsView:on_show()
     self.follow_suspended_on_hide
     and not self.session.closed
     and not self.session.backend_lost
-    and self.session.active_view == "events"
+    and self:in_event_workspace()
   then
     self.follow_suspended_on_hide = false
     self:resume_follow()
@@ -493,11 +539,11 @@ function EventsView:start_follow(cb)
     end
     if self.session.is_visible and not self.session:is_visible() then
       self:on_hide()
-    elseif self.session.active_view ~= "events" then
+    elseif not self:in_event_workspace() then
       self:on_deactivate()
     else
-      self:render()
-      self:ensure_viewport_loaded()
+      self:paint_current()
+      if self.session.active_view == "events" then self:ensure_viewport_loaded() end
     end
     if cb then
       cb(nil, res)
@@ -523,7 +569,7 @@ function EventsView:pause_follow(opts, cb)
     self.session.events_meta.paused = true
   end
   if not opts.internal then
-    self:render()
+    self:paint_current()
   end
 
   self.session.client:request("events.pause", {
@@ -542,7 +588,7 @@ function EventsView:pause_follow(opts, cb)
       return
     end
     -- If the workspace became visible again and resumed while pause was in flight, don't clobber active state.
-    if opts.internal and self.session.is_visible and self.session:is_visible() and self.session.active_view == "events" and not self.follow_suspended_on_hide then
+    if opts.internal and self.session.is_visible and self.session:is_visible() and self:in_event_workspace() and not self.follow_suspended_on_hide then
       if cb then
         cb(nil, res)
       end
@@ -550,7 +596,7 @@ function EventsView:pause_follow(opts, cb)
     end
     self.session.events_meta = res.events_meta
     if not opts.internal then
-      self:render()
+      self:paint_current()
     end
     if cb then
       cb(nil, res)
@@ -587,11 +633,11 @@ function EventsView:resume_follow(cb)
     end
     if self.session.is_visible and not self.session:is_visible() then
       self:on_hide()
-    elseif self.session.active_view ~= "events" then
+    elseif not self:in_event_workspace() then
       self:on_deactivate()
     else
-      self:render()
-      self:ensure_viewport_loaded()
+      self:paint_current()
+      if self.session.active_view == "events" then self:ensure_viewport_loaded() end
     end
     if cb then
       cb(nil, res)
@@ -663,7 +709,7 @@ function EventsView:prompt_goto_row()
   if total == 0 then
     return
   end
-  vim.ui.input({
+  modal.input({
     prompt = string.format("Go to event (1..%s): ", text.format_int(total)),
   }, function(input)
     if not input or vim.trim(input) == "" then
@@ -715,7 +761,7 @@ end
 
 function EventsView:set_filter(spec, cb)
   self.loading_message = "Filtering..."
-  self:render()
+  self:paint_current()
 
   self.session.client:request("events.set_filter", {
     session_id = self.session.session_id,
@@ -723,6 +769,10 @@ function EventsView:set_filter(spec, cb)
     query = spec.query,
     mode = spec.mode or "plain",
     case_sensitive = spec.case_sensitive == true,
+    time_range = spec.time_range,
+    hour = spec.hour,
+    facets = spec.facets,
+    numeric = spec.numeric,
   }, function(err, res)
     self.loading_message = nil
     if self.session.closed then
@@ -730,7 +780,7 @@ function EventsView:set_filter(spec, cb)
     end
     if err then
       vim.notify("Specio filter error: " .. protocol.format_error(err), vim.log.levels.ERROR)
-      self:render()
+      self:paint_current()
       if cb then
         cb(err, nil)
       end
@@ -745,12 +795,14 @@ function EventsView:set_filter(spec, cb)
     self.cursor_idx = 0
     self.row_offset = 0
     self:clamp_cursor()
-    self:render()
-    self:ensure_viewport_loaded(function()
-      if cb then
-        cb(nil, res)
-      end
-    end)
+    self:paint_current()
+    if self.session.active_view == "events" then
+      self:ensure_viewport_loaded(function()
+        if cb then cb(nil, res) end
+      end)
+    elseif cb then
+      cb(nil, res)
+    end
   end)
 end
 
@@ -760,6 +812,16 @@ end
 
 function EventsView:open_filter_builder()
   local cur = self.session.active_event_filter or { severities = {} }
+  local function levels(severities, query)
+    local spec = vim.deepcopy(cur)
+    spec.severities = severities
+    if query then
+      spec.query = query.query ~= "" and query.query or nil
+      spec.mode = query.mode
+      spec.case_sensitive = query.case_sensitive
+    end
+    self:set_filter(spec)
+  end
   local choices = {
     { id = "errors", label = "Errors & Fatal only (ERROR, FATAL)" },
     { id = "warn_up", label = "Warnings & above (WARN, ERROR, FATAL)" },
@@ -769,8 +831,9 @@ function EventsView:open_filter_builder()
     { id = "clear", label = "Clear all event filters" },
   }
 
-  vim.ui.select(choices, {
-    prompt = "Event Stream Filter:",
+  modal.select(choices, {
+    title = "Filter events",
+    icon = "filter",
     format_item = function(item)
       return item.label
     end,
@@ -779,42 +842,24 @@ function EventsView:open_filter_builder()
       return
     end
     if choice.id == "errors" then
-      self:set_filter({
-        severities = { "error", "fatal" },
-        query = cur.query,
-        mode = cur.mode,
-        case_sensitive = cur.case_sensitive,
-      })
+      levels({ "error", "fatal" })
     elseif choice.id == "warn_up" then
-      self:set_filter({
-        severities = { "warn", "error", "fatal" },
-        query = cur.query,
-        mode = cur.mode,
-        case_sensitive = cur.case_sensitive,
-      })
+      levels({ "warn", "error", "fatal" })
     elseif choice.id == "info_up" then
-      self:set_filter({
-        severities = { "info", "warn", "error", "fatal" },
-        query = cur.query,
-        mode = cur.mode,
-        case_sensitive = cur.case_sensitive,
-      })
+      levels({ "info", "warn", "error", "fatal" })
     elseif choice.id == "custom_sev" then
       local existing = table.concat(cur.severities or {}, ",")
-      vim.ui.input({
-        prompt = "Severities (comma-separated, empty = all): ",
+      modal.input({
+        title = "Filter by severity",
+        icon = "filter",
+        hint = "Separate severities with commas. Leave empty for all levels.",
         default = existing,
       }, function(input)
         if input == nil then
           return
         end
         local sevs = M.parse_severity_list(input)
-        self:set_filter({
-          severities = sevs,
-          query = cur.query,
-          mode = cur.mode,
-          case_sensitive = cur.case_sensitive,
-        })
+        levels(sevs)
       end)
     elseif choice.id == "query" then
       local default_q = ""
@@ -823,20 +868,17 @@ function EventsView:open_filter_builder()
           .. (cur.case_sensitive and "cs:" or "")
           .. cur.query
       end
-      vim.ui.input({
-        prompt = "Filter query (prefix re: regex, cs: case; empty clears query): ",
+      modal.input({
+        title = "Filter events by text",
+        icon = "filter",
+        hint = "re: regex   cs: case-sensitive   Empty clears the text filter",
         default = default_q,
       }, function(input)
         if input == nil then
           return
         end
         local parsed = M.parse_search_input(input)
-        self:set_filter({
-          severities = cur.severities or {},
-          query = parsed.query ~= "" and parsed.query or nil,
-          mode = parsed.mode,
-          case_sensitive = parsed.case_sensitive,
-        })
+        levels(cur.severities or {}, parsed)
       end)
     elseif choice.id == "clear" then
       self:clear_filter()
@@ -847,8 +889,10 @@ end
 -- === Search ===
 
 function EventsView:prompt_search()
-  vim.ui.input({
-    prompt = "Event Search (prefix re: regex, cs: case): ",
+  modal.input({
+    title = "Search events",
+    icon = "search",
+    hint = "re: regex   cs: case-sensitive",
     default = self.last_search_input or "",
   }, function(input)
     if input == nil then
@@ -1059,61 +1103,28 @@ function EventsView:render()
     end
   end
 
-  -- Title bar
-  local left_title = " Specio / " .. (self.session.name or "Untitled")
-  local right_tokens = {}
-  if self.session.stale then
-    table.insert(right_tokens, { text = g.stale, hl = "SpecioStale" })
+  local state
+  if self:is_paused() then
+    state = { icons.get("paused") .. " PAUSED", "SpecioWarning" }
+  elseif self:is_following() then
+    state = { icons.get("live") .. " LIVE", "SpecioLiveBadge" }
   end
-  if self.loading_message then
-    table.insert(right_tokens, { text = self.loading_message, hl = "SpecioLoading" })
-  end
+  chrome.header(lines, add_mark, self.session, "events", self.loading_message, win_w, g, state)
+  local count_label = total == total_all and text.format_int(total) .. " events"
+    or string.format("%s of %s events", text.format_int(total), text.format_int(total_all))
+  local summary = { { count_label, "SpecioText" } }
   local filter_badge = M.format_filter_badge(self.session.active_event_filter)
   if filter_badge then
-    table.insert(right_tokens, { text = g.filter .. " " .. filter_badge, hl = "SpecioWarning" })
+    summary[#summary + 1] = { g.filter .. " " .. filter_badge, "SpecioFilter" }
   end
-
-  local mode_badge_text, mode_badge_hl
-  if self:is_following() and not self:is_paused() then
-    mode_badge_text = (cfg.ui.icons and "● " or "* ") .. "LIVE"
-    mode_badge_hl = "SpecioLiveBadge"
-  elseif self:is_following() and self:is_paused() then
-    mode_badge_text = (cfg.ui.icons and "⏸ " or "|| ") .. "PAUSED"
-    mode_badge_hl = "SpecioWarning"
-  else
-    mode_badge_text = "EVENTS"
-    mode_badge_hl = "SpecioBadge"
+  local errors, warnings = (counts.error or 0) + (counts.fatal or 0), counts.warn or 0
+  if errors > 0 then
+    summary[#summary + 1] = { text.format_int(errors) .. " errors", "SpecioLevelError" }
   end
-  table.insert(right_tokens, { text = mode_badge_text, hl = mode_badge_hl })
-
-  local right_str_parts = {}
-  for _, tok in ipairs(right_tokens) do
-    table.insert(right_str_parts, tok.text)
+  if warnings > 0 then
+    summary[#summary + 1] = { text.format_int(warnings) .. " warnings", "SpecioLevelWarn" }
   end
-  local right_str = table.concat(right_str_parts, "  ") .. " "
-
-  local lw = vim.api.nvim_strwidth(left_title)
-  local rw = vim.api.nvim_strwidth(right_str)
-  if lw + rw + 2 > win_w then
-    left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.api.nvim_strwidth(left_title)
-  end
-  local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
-  local title_line = left_title .. title_gap .. right_str
-  table.insert(lines, title_line)
-  add_mark(0, 0, #left_title, "SpecioTitle", 110)
-
-  local rb_pos = #left_title + #title_gap
-  for idx, tok in ipairs(right_tokens) do
-    if idx > 1 then
-      rb_pos = rb_pos + 2
-    end
-    add_mark(0, rb_pos, rb_pos + #tok.text, tok.hl, 120)
-    rb_pos = rb_pos + #tok.text
-  end
-
-  table.insert(lines, rule)
-  add_mark(1, 0, #rule, "SpecioSeparator", 100)
+  chrome.status(lines, add_mark, summary, win_w, g)
 
   -- Column geometry
   local line_w = math.max(4, #text.format_int(math.max(1, total_all)))
@@ -1127,9 +1138,11 @@ function EventsView:render()
   end
   table.insert(hdr_parts, "  " .. text.fit_cell("LEVEL", sev_w, "left", g.ellipsis, false))
   table.insert(hdr_parts, "  MESSAGE")
-  local hdr_line = table.concat(hdr_parts)
+  local header = table.concat(hdr_parts)
+  local hdr_line = text.fit_cell(header, win_w, "left", g.ellipsis, false)
   table.insert(lines, hdr_line)
-  add_mark(2, 0, #hdr_line, "SpecioHeader", 110)
+  add_mark(2, 0, #hdr_line, "SpecioColumnBar", 85)
+  add_mark(2, 0, math.min(#header, #hdr_line), "SpecioHeader", 110)
 
   table.insert(lines, rule)
   add_mark(3, 0, #rule, "SpecioSeparator", 100)
@@ -1148,7 +1161,7 @@ function EventsView:render()
       table.insert(lines, "")
     end
   elseif total == 0 then
-    local empty_msg = filter_badge and " (No events match active filter — press F to clear)"
+    local empty_msg = filter_badge and " (No events match active filter)"
       or " (Log source is empty)"
     table.insert(lines, empty_msg)
     add_mark(#lines - 1, 0, #lines[#lines], "SpecioStatus", 110)
@@ -1157,7 +1170,9 @@ function EventsView:render()
     end
   else
     local prefix_disp_w = 1 + line_w + (show_time and (2 + time_w) or 0) + 2 + sev_w + 2
-    local msg_max = math.max(12, win_w - prefix_disp_w)
+    local msg_max = math.max(1, win_w - prefix_disp_w)
+    local edge = icons.get("selection")
+    if vim.api.nvim_strwidth(edge) ~= 1 then edge = "!" end
 
     for i = 0, body_h - 1 do
       local view_idx = self.row_offset + i
@@ -1187,41 +1202,46 @@ function EventsView:render()
             return s, bpos
           end
 
-          append(" ", nil)
+          local diagnostic = (ev.severity == "error" or ev.severity == "fatal")
+          append(diagnostic and edge or " ", "SpecioLevelError", 120)
           local line_str = text.fit_cell(tostring(ev.start_line or (view_idx + 1)), line_w, "right", g.ellipsis, false)
-          append(line_str, "SpecioRowNumber", 115)
+          append(line_str, is_active and "SpecioRowHeaderActive" or "SpecioRowNumber", 115)
 
           if show_time then
             append("  ", nil)
             local ts_raw = (ev.timestamp and ev.timestamp ~= vim.NIL and ev.timestamp ~= "") and tostring(ev.timestamp)
               or nil
-            local ts_cell = text.fit_cell(ts_raw or (cfg.ui.icons and "—" or "-"), time_w, "left", g.ellipsis, false)
+            local ts_cell = text.fit_cell(ts_raw or (icons.unicode(cfg.ui.icons) and "—" or "-"), time_w, "left", g.ellipsis, false)
             append(ts_cell, ts_raw and "SpecioTypeDate" or "SpecioTypeNull", 115)
           end
 
           append("  ", nil)
           local sev_label = text.fit_cell(ev.severity_label or "LOG", sev_w, "left", g.ellipsis, false)
           local sev_hl = highlights.for_severity(ev.severity)
-          local sev_s, sev_e = append(sev_label, sev_hl, 120)
+          append(sev_label, sev_hl, 120)
 
           append("  ", nil)
           local extra_lines = (ev.line_count and ev.line_count > 1) and (ev.line_count - 1) or 0
           local multiline_badge = extra_lines > 0
-              and string.format(" (+%d line%s)", extra_lines, extra_lines == 1 and "" or "s")
+              and string.format(" %s %d more", g.collapsed, extra_lines)
             or ""
-          local fields_badge = ev.has_fields and " {+}" or ""
-          local badges_w = vim.api.nvim_strwidth(multiline_badge) + vim.api.nvim_strwidth(fields_badge)
+          if vim.api.nvim_strwidth(multiline_badge) >= msg_max then
+            multiline_badge = text.truncate_display(" +" .. extra_lines, msg_max - 1, g.ellipsis)
+          end
+          local remaining = msg_max - vim.api.nvim_strwidth(multiline_badge)
+          local fields_badge = ev.has_fields and remaining >= 8 and " {+}" or ""
+          local badges_w = vim.api.nvim_strwidth(multiline_badge) + #fields_badge
 
           local msg_fit, was_trunc = text.truncate_display(
             ev.message_preview or "",
-            math.max(8, msg_max - badges_w),
+            math.max(1, msg_max - badges_w),
             g.ellipsis
           )
           if ev.truncated and not was_trunc then
             was_trunc = true
           end
           local msg_s, msg_e = append(msg_fit, "SpecioEventMessage", 110)
-          if was_trunc and #msg_fit >= #g.ellipsis then
+          if was_trunc and vim.endswith(msg_fit, g.ellipsis) then
             add_mark(lnum, msg_e - #g.ellipsis, msg_e, "SpecioTruncated", 120)
           end
           if multiline_badge ~= "" then
@@ -1242,7 +1262,6 @@ function EventsView:render()
 
           if is_active then
             add_mark(lnum, 0, #full_line, "SpecioRowActive", 95)
-            add_mark(lnum, sev_s, sev_e, "SpecioCellActive", 145)
           end
         end
       end
@@ -1250,47 +1269,18 @@ function EventsView:render()
   end
 
   -- Footer
-  if cfg.ui.show_status or cfg.ui.show_help then
+  if cfg.ui.show_status or chrome.show_hints() then
     table.insert(lines, rule)
     add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
 
     if cfg.ui.show_status then
-      local status_parts = {}
-      if total ~= total_all then
-        table.insert(
-          status_parts,
-          string.format(
-            "%s / %s filtered (%s total)",
-            text.format_int(total > 0 and (self.cursor_idx + 1) or 0),
-            text.format_int(total),
-            text.format_int(total_all)
-          )
-        )
-      else
-        table.insert(
-          status_parts,
-          string.format(
-            "%s / %s events",
-            text.format_int(total > 0 and (self.cursor_idx + 1) or 0),
-            text.format_int(total)
-          )
-        )
-      end
-
-      local err_count = (counts.error or 0) + (counts.fatal or 0)
-      local warn_count = counts.warn or 0
-      table.insert(status_parts, string.format("%s errors", text.format_int(err_count)))
-      table.insert(status_parts, string.format("%s warnings", text.format_int(warn_count)))
-
+      local status_parts = {
+        { string.format("Event %s / %s", text.format_int(total > 0 and (self.cursor_idx + 1) or 0),
+          text.format_int(total)), "SpecioText" },
+      }
       if meta and meta.detected_format then
-        table.insert(status_parts, "Format: " .. meta.detected_format)
+        table.insert(status_parts, meta.detected_format)
       end
-
-      local follow_label = "OFF"
-      if self:is_following() then
-        follow_label = self:is_paused() and "PAUSED" or "ON"
-      end
-      table.insert(status_parts, "Follow: " .. follow_label)
 
       if self.search_query then
         table.insert(
@@ -1304,60 +1294,15 @@ function EventsView:render()
         )
       end
 
-      local status_text = " " .. table.concat(status_parts, g.sep)
-      local notice = meta and meta.notice and meta.notice ~= vim.NIL and meta.notice or nil
-      if notice and notice ~= "" then
-        status_text = status_text .. g.sep .. notice
+      local notice = meta and meta.notice
+      if type(notice) == "string" and notice ~= "" then
+        table.insert(status_parts, { notice, "SpecioWarning" })
       end
-      local status_line = text.truncate_display(status_text, win_w, g.ellipsis)
-      local slnum = #lines
-      table.insert(lines, status_line)
-      add_mark(slnum, 0, #status_line, notice and "SpecioWarning" or "SpecioStatus", 110)
+      chrome.status(lines, add_mark, status_parts, win_w, g)
     end
 
-    if cfg.ui.show_help then
-      local hints = {
-        { "Space", self:is_following() and (self:is_paused() and "Resume" or "Pause") or "Follow" },
-        { "f", "Filter" },
-        { "]e/[e", "Error" },
-        { "Enter", "Inspect" },
-        { "/", "Search" },
-        { "y", "Copy" },
-        { "gd", "Source" },
-      }
-      if vim.tbl_contains(self.session.available_views, "table") then
-        table.insert(hints, { "T", "Table" })
-      end
-      table.insert(hints, { "R", "Raw" })
-      table.insert(hints, { "?", "Help" })
-
-      local hparts = { " " }
-      local hline_idx = #lines
-      local bpos = 1
-      local dpos = 1
-      for idx, item in ipairs(hints) do
-        local sep = idx > 1 and "  " or ""
-        local k = item[1]
-        local d = " " .. item[2]
-        local item_w = #sep + vim.api.nvim_strwidth(k) + vim.api.nvim_strwidth(d)
-        if dpos + item_w > win_w then
-          break
-        end
-        if sep ~= "" then
-          table.insert(hparts, sep)
-          bpos = bpos + #sep
-          dpos = dpos + #sep
-        end
-        table.insert(hparts, k)
-        add_mark(hline_idx, bpos, bpos + #k, "SpecioHintKey", 110)
-        bpos = bpos + #k
-        dpos = dpos + vim.api.nvim_strwidth(k)
-        table.insert(hparts, d)
-        add_mark(hline_idx, bpos, bpos + #d, "SpecioHintDesc", 110)
-        bpos = bpos + #d
-        dpos = dpos + vim.api.nvim_strwidth(d)
-      end
-      table.insert(lines, table.concat(hparts))
+    if chrome.show_hints() then
+      chrome.footer(lines, add_mark, "events", self, win_w, g)
     end
   end
 
@@ -1384,33 +1329,28 @@ end
 
 -- === Activation & Keymaps ===
 
+function EventsView:activate_follow()
+  if self.session.closed or self.session.backend_lost
+      or (self.session.is_visible and not self.session:is_visible()) then return end
+  if self.follow_suspended_on_view_switch or self.follow_suspended_on_hide then
+    self:resume_follow()
+  elseif not self.auto_follow_initialized and config.get().logs.follow == true
+      and self.session.source_info and self.session.source_info.kind == "file"
+      and not self:is_following() then
+    self.auto_follow_initialized = true
+    self:start_follow()
+  end
+end
+
 function EventsView:activate()
   self:bind_keymaps()
   self:clamp_cursor()
   self:render()
-  if
-    self.follow_suspended_on_view_switch
-    and not self.session.closed
-    and not self.session.backend_lost
-    and (not self.session.is_visible or self.session:is_visible())
-  then
-    self.follow_suspended_on_view_switch = false
-    self:resume_follow()
+  if self.follow_suspended_on_view_switch then
+    self:activate_follow()
     return
   end
-  self:ensure_viewport_loaded(function()
-    if
-      not self.auto_follow_initialized
-      and not self.session.closed
-      and config.get().logs.follow == true
-      and self.session.source_info
-      and self.session.source_info.kind == "file"
-      and not self:is_following()
-    then
-      self.auto_follow_initialized = true
-      self:start_follow()
-    end
-  end)
+  self:ensure_viewport_loaded(function() self:activate_follow() end)
 end
 
 function EventsView:bind_keymaps()
@@ -1424,7 +1364,6 @@ function EventsView:bind_keymaps()
   end
 
   local buf = ws.buf
-  local km = cfg.keymaps
   local function map(lhs, rhs, desc)
     if type(lhs) == "string" and lhs ~= "" then
       vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
@@ -1456,43 +1395,7 @@ function EventsView:bind_keymaps()
       self:jump_to_row(math.max(0, self:event_count() - 1), { resume_if_tail = true })
     end
   end, "Specio Events: last event (resumes follow) or [count]")
-  map(km.goto_row, function() self:prompt_goto_row() end, "Specio Events: jump to event")
-
-  -- Follow, Filter, Severity Jumps
-  map("<Space>", function() self:toggle_follow() end, "Specio Events: toggle live follow/pause")
-  map(km.filter, function() self:open_filter_builder() end, "Specio Events: filter builder")
-  map(km.clear_filters, function() self:clear_filter() end, "Specio Events: clear filters")
-  map("]e", function() self:jump_severity({ "error", "fatal" }, true, "error/fatal") end, "Specio Events: next error")
-  map("[e", function() self:jump_severity({ "error", "fatal" }, false, "error/fatal") end, "Specio Events: prev error")
-  map("]w", function() self:jump_severity({ "warn" }, true, "warning") end, "Specio Events: next warning")
-  map("[w", function() self:jump_severity({ "warn" }, false, "warning") end, "Specio Events: prev warning")
-
-  -- Inspect, Search, Copy, Source Jump
-  map(km.inspect, function() self:inspect_current() end, "Specio Events: inspect full event")
-  map(km.search, function() self:prompt_search() end, "Specio Events: search")
-  map(km.next_match, function() self:next_match(1) end, "Specio Events: next match")
-  map(km.prev_match, function() self:next_match(-1) end, "Specio Events: previous match")
-  map("<Esc>", function()
-    if self.search_query then
-      self:clear_search()
-      self:render()
-    end
-  end, "Specio Events: clear search")
-  map(km.yank, function() self:yank_current() end, "Specio Events: copy raw event")
-  map(km.goto_source, function() self:goto_source() end, "Specio Events: jump to source")
-
-  -- View switching & lifecycle
-  map("T", function()
-    local ok, reason = self.session:switch_view("table")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio Events: switch to Table view")
-  map(km.raw, function() self.session:switch_view("raw") end, "Specio Events: raw view")
-  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Events: switch workspace")
-  map(km.refresh, function() self.session:refresh() end, "Specio Events: refresh")
-  map(km.help, function() help_ui.open("events") end, "Specio Events: help")
-  map(km.close, function() self.session:close() end, "Specio Events: close")
+  actions.bind(action_context.for_view(self.session, "events", self))
 end
 
 return M

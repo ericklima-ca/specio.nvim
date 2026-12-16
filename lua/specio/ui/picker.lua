@@ -1,3 +1,5 @@
+local modal = require("specio.ui.modal")
+
 local M = {}
 
 M.FILTER_OPERATORS = {
@@ -54,8 +56,10 @@ function M.open_filter_builder(table_view)
     table.insert(actions, { id = "clear", label = "Clear all filters" })
   end
 
-  vim.ui.select(actions, {
-    prompt = string.format("Specio Filter (%d active):", count),
+  modal.select(actions, {
+    title = "Specio Filters",
+    badge = string.format("%d active", count),
+    icon = "filter",
     format_item = function(item)
       return item.label
     end,
@@ -93,8 +97,9 @@ function M._add_filter_step_column(table_view)
     end
   end
 
-  vim.ui.select(ordered, {
-    prompt = "Filter column:",
+  modal.select(ordered, {
+    title = "Choose filter column",
+    icon = "filter",
     format_item = function(col)
       return string.format("%s (%s)", col.name, col.inferred_type or "string")
     end,
@@ -102,7 +107,7 @@ function M._add_filter_step_column(table_view)
     if not col then
       return
     end
-    vim.ui.select(M.FILTER_OPERATORS, {
+    modal.select(M.FILTER_OPERATORS, {
       prompt = string.format("Operator for '%s':", col.name),
       format_item = function(op)
         return op.label
@@ -126,7 +131,7 @@ function M._add_filter_step_column(table_view)
       if not op.needs_value then
         commit(nil)
       else
-        vim.ui.input({
+        modal.input({
           prompt = string.format("Value (%s %s): ", col.name, op.id),
         }, function(input)
           if input == nil then
@@ -153,19 +158,42 @@ function M.open_sort_builder(table_view)
   local active_sort = session.active_sort or {}
 
   local items = {
-    { id = "cur_asc", label = string.format("Sort '%s' ascending (A→Z / 0→9)", cur_name) },
-    { id = "cur_desc", label = string.format("Sort '%s' descending (Z→A / 9→0)", cur_name) },
-    { id = "add_col", label = "+ Add secondary sort column" },
-    { id = "toggle_nulls", label = "Toggle null placement (first / last)" },
+    {
+      id = "cur_asc",
+      label = string.format("Sort %s ascending", cur_name),
+      icon = "sort_asc",
+      description = "Order from A to Z or smallest to largest.",
+    },
+    {
+      id = "cur_desc",
+      label = string.format("Sort %s descending", cur_name),
+      icon = "sort_desc",
+      description = "Order from Z to A or largest to smallest.",
+    },
+    {
+      id = "add_col",
+      label = "Add secondary sort column",
+      icon = "columns",
+      description = "Break ties using another column.",
+    },
+    {
+      id = "toggle_nulls",
+      label = "Toggle null placement",
+      icon = "sort",
+      description = "Move null values between the start and end of the sort.",
+    },
   }
   if #active_sort > 0 then
-    table.insert(items, { id = "clear", label = "Reset to original source order" })
+    table.insert(items, { id = "clear", label = "Restore source order", icon = "refresh" })
   end
 
-  vim.ui.select(items, {
-    prompt = "Specio Sort:",
-    format_item = function(item)
-      return item.label
+  modal.select(items, {
+    title = "Specio Sort",
+    icon = "sort",
+    badge = #active_sort > 0 and string.format("%d sort keys", #active_sort) or nil,
+    details = true,
+    format_entry = function(item)
+      return { label = item.label, icon = item.icon, description = item.description }
     end,
   }, function(choice)
     if not choice then
@@ -188,8 +216,9 @@ function M.open_sort_builder(table_view)
         table_view:set_sort(updated)
       end
     elseif choice.id == "add_col" then
-      vim.ui.select(meta.columns, {
-        prompt = "Secondary sort column:",
+      modal.select(meta.columns, {
+        title = "Choose secondary sort column",
+        icon = "columns",
         format_item = function(col)
           return string.format("%s (%s)", col.name, col.inferred_type or "string")
         end,
@@ -197,11 +226,12 @@ function M.open_sort_builder(table_view)
         if not col then
           return
         end
-        vim.ui.select({
+        modal.select({
           { id = "asc", label = "Ascending" },
           { id = "desc", label = "Descending" },
         }, {
-          prompt = "Direction:",
+          title = "Sort direction for " .. col.name,
+          icon = "sort",
           format_item = function(d)
             return d.label
           end,
@@ -241,8 +271,9 @@ function M.open_column_manager(table_view)
     { id = "reset", label = "Reset column order, visibility, and widths" },
   }
 
-  vim.ui.select(items, {
-    prompt = "Specio Columns:",
+  modal.select(items, {
+    title = "Specio Columns",
+    icon = "columns",
     format_item = function(item)
       return item.label
     end,
@@ -257,8 +288,9 @@ function M.open_column_manager(table_view)
     elseif choice.id == "reset" then
       table_view:reset_columns()
     elseif choice.id == "toggle_vis" then
-      vim.ui.select(meta.columns, {
-        prompt = "Toggle visibility:",
+      modal.select(meta.columns, {
+        title = "Toggle column visibility",
+        icon = "columns",
         format_item = function(col)
           local hidden = table_view.hidden_cols[col.index] == true
           return string.format("[%s] %s", hidden and " " or "x", col.name)
@@ -280,8 +312,9 @@ function M.open_export_builder(table_view)
     { id = "json", label = "JSON (.json)" },
   }
 
-  vim.ui.select(formats, {
-    prompt = "Export format:",
+  modal.select(formats, {
+    title = "Export format",
+    icon = "export",
     format_item = function(f)
       return f.label
     end,
@@ -293,8 +326,9 @@ function M.open_export_builder(table_view)
       { id = "selection", label = table_view.selection and "Selected range" or "Current row" },
       { id = "all_filtered", label = "All visible/filtered rows" },
     }
-    vim.ui.select(scopes, {
-      prompt = "Export scope:",
+    modal.select(scopes, {
+      title = "Export scope",
+      icon = "export",
       format_item = function(s)
         return s.label
       end,
@@ -302,11 +336,12 @@ function M.open_export_builder(table_view)
       if not scope then
         return
       end
-      vim.ui.select({
+      modal.select({
         { id = "clipboard", label = "Copy to register / clipboard" },
         { id = "file", label = "Write to a new file..." },
       }, {
-        prompt = "Export destination:",
+        title = "Export destination",
+        icon = "export",
         format_item = function(d)
           return d.label
         end,
@@ -317,7 +352,7 @@ function M.open_export_builder(table_view)
         if dest.id == "clipboard" then
           table_view:export_data(fmt.id, scope.id, nil)
         else
-          vim.ui.input({ prompt = "Export file path: ", completion = "file" }, function(path)
+          modal.input({ title = "Export file path", icon = "export", completion = "file" }, function(path)
             if path and vim.trim(path) ~= "" then
               table_view:export_data(fmt.id, scope.id, vim.fn.expand(vim.trim(path)))
             end
@@ -330,8 +365,10 @@ end
 
 ---@param table_view table
 function M.open_search_prompt(table_view)
-  vim.ui.input({
-    prompt = "Search (prefix re: regex, cs: case, col: current col): ",
+  modal.input({
+    title = "Search values",
+    icon = "search",
+    hint = "re: regex   cs: case-sensitive   col: current column",
     default = table_view.last_search_input or "",
   }, function(input)
     if input == nil then

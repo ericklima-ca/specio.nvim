@@ -1,0 +1,280 @@
+editor 55x24  window 55x21
+-- lines --
+  1|   # SPECIO  application.log        ~ LOG ANALYTICS|
+  2|  --------------------------------------------------|
+  3|   TOTAL EVENTS              ERRORS + FATAL         |
+  4|   16                        3                      |
+  5|   15 timestamped            2 error / 1 fatal      |
+  6||
+  7|   WARNINGS                  AVG. RATE              |
+  8|   3                         0.65/s                 |
+  9|   18.8% of events           15 events / 23s        |
+ 10||
+ 11|  +------------------------------------------------+|
+ 12|  | Event volume                   2s/bucket | UTC ||
+ 13|  |     3 |-#---------------+--------------------- ||
+ 14|  |     2 |-#---------------#---------------!----- ||
+ 15|  |     1 |-#--#--#------#--#--#--#---+-----#--#-- ||
+ 16|  |       | #  #  #      #  #  #  #   +     #  #   ||
+ 17|  |     0 +--------------------------------------- ||
+ 18|  |        14:19:58       14:20:10        14:20:22 ||
+ 19|  | # Other   + Error   ! Fatal                    ||
+ 20|  +------------------------------------------------+|
+ 21||
+ 22|  +------------------------------------------------+|
+ 23|  | Severity distribution                          ||
+ 24|  | INFO   ======----------               6  37.5% ||
+ 25|  | WARN   ===-------------               3  18.8% ||
+ 26|  | DEBUG  ==--------------               2  12.5% ||
+ 27|  | ERROR  ==--------------               2  12.5% ||
+ 28|  | FATAL  =---------------               1   6.2% ||
+ 29|  | TRACE  =---------------               1   6.2% ||
+ 30|  | LOG    =---------------               1   6.2% ||
+ 31|  +------------------------------------------------+|
+ 32||
+ 33|  +------------------------------------------------+|
+ 34|  | Most frequent errors       3 distinct messages ||
+ 35|  | x [billing] Webhook signature verificatio..  1 ||
+ 36|  | x [orders] Failed to persist order #ORD-9..  1 ||
+ 37|  | x [worker-3] Unrecoverable out-of-memory ..  1 ||
+ 38|  +------------------------------------------------+|
+ 39|   3 events | 14:19:58 - 14:20:00|
+ 40|   ! 1 without comparable time|
+ 41|   Enter Drill down  f Filter  E Events   ? Actions |
+-- marks (line start-end group priority) --
+  1   2-13  SpecioAnalyticsEvents p110
+  1  13-28  SpecioAnalyticsHeading p110
+  1  36-51  SpecioAnalyticsEvents p110
+  2   2-52  SpecioAnalyticsBorder p110
+  3   2-27  SpecioAnalyticsCard p85
+  3   2-27  SpecioAnalyticsMuted p110
+  3  28-52  SpecioAnalyticsCard p85
+  3  28-52  SpecioAnalyticsMuted p110
+  4   2-27  SpecioAnalyticsCard p85
+  4   2-27  SpecioAnalyticsHeading p110
+  4  28-52  SpecioAnalyticsCard p85
+  4  28-52  SpecioAnalyticsError p110
+  5   2-27  SpecioAnalyticsCard p85
+  5   2-27  SpecioAnalyticsMuted p110
+  5  28-52  SpecioAnalyticsCard p85
+  5  28-52  SpecioAnalyticsMuted p110
+  7   2-27  SpecioAnalyticsCard p85
+  7   2-27  SpecioAnalyticsMuted p110
+  7  28-52  SpecioAnalyticsCard p85
+  7  28-52  SpecioAnalyticsMuted p110
+  8   2-27  SpecioAnalyticsCard p85
+  8   2-27  SpecioAnalyticsWarning p110
+  8  28-52  SpecioAnalyticsCard p85
+  8  28-52  SpecioAnalyticsEvents p110
+  9   2-27  SpecioAnalyticsCard p85
+  9   2-27  SpecioAnalyticsMuted p110
+  9  28-52  SpecioAnalyticsCard p85
+  9  28-52  SpecioAnalyticsMuted p110
+ 11   2-52  SpecioAnalyticsBorder p110
+ 11   2-52  SpecioAnalyticsEvents p140
+ 12   2-3   SpecioAnalyticsBorder p110
+ 12   4-16  SpecioAnalyticsHeading p110
+ 12  35-50  SpecioAnalyticsMuted p110
+ 12  51-52  SpecioAnalyticsBorder p110
+ 13   2-3   SpecioAnalyticsBorder p110
+ 13   4-9   SpecioAnalyticsMuted p110
+ 13   9-11  SpecioAnalyticsBorder p110
+ 13  11-12  SpecioChartGrid p110
+ 13  11-14  SpecioChartSelected p140
+ 13  12-13  SpecioChartVolume p110
+ 13  13-14  SpecioChartGrid p110
+ 13  14-17  SpecioChartGrid p110
+ 13  17-20  SpecioChartGrid p110
+ 13  20-24  SpecioChartGrid p110
+ 13  24-27  SpecioChartGrid p110
+ 13  27-28  SpecioChartGrid p110
+ 13  28-29  SpecioChartError p110
+ 13  29-30  SpecioChartGrid p110
+ 13  30-33  SpecioChartGrid p110
+ 13  33-37  SpecioChartGrid p110
+ 13  37-40  SpecioChartGrid p110
+ 13  40-43  SpecioChartGrid p110
+ 13  43-46  SpecioChartGrid p110
+ 13  46-50  SpecioChartGrid p110
+ 13  51-52  SpecioAnalyticsBorder p110
+ 14   2-3   SpecioAnalyticsBorder p110
+ 14   4-9   SpecioAnalyticsMuted p110
+ 14   9-11  SpecioAnalyticsBorder p110
+ 14  11-12  SpecioChartGrid p110
+ 14  11-14  SpecioChartSelected p140
+ 14  12-13  SpecioChartVolume p110
+ 14  13-14  SpecioChartGrid p110
+ 14  14-17  SpecioChartGrid p110
+ 14  17-20  SpecioChartGrid p110
+ 14  20-24  SpecioChartGrid p110
+ 14  24-27  SpecioChartGrid p110
+ 14  27-28  SpecioChartGrid p110
+ 14  28-29  SpecioChartVolume p110
+ 14  29-30  SpecioChartGrid p110
+ 14  30-33  SpecioChartGrid p110
+ 14  33-37  SpecioChartGrid p110
+ 14  37-40  SpecioChartGrid p110
+ 14  40-43  SpecioChartGrid p110
+ 14  43-44  SpecioChartGrid p110
+ 14  44-45  SpecioChartFatal p110
+ 14  45-46  SpecioChartGrid p110
+ 14  46-50  SpecioChartGrid p110
+ 14  51-52  SpecioAnalyticsBorder p110
+ 15   2-3   SpecioAnalyticsBorder p110
+ 15   4-9   SpecioAnalyticsMuted p110
+ 15   9-11  SpecioAnalyticsBorder p110
+ 15  11-12  SpecioChartGrid p110
+ 15  11-14  SpecioChartSelected p140
+ 15  12-13  SpecioChartVolume p110
+ 15  13-14  SpecioChartGrid p110
+ 15  14-15  SpecioChartGrid p110
+ 15  15-16  SpecioChartVolume p110
+ 15  16-17  SpecioChartGrid p110
+ 15  17-18  SpecioChartGrid p110
+ 15  18-19  SpecioChartVolume p110
+ 15  19-20  SpecioChartGrid p110
+ 15  20-24  SpecioChartGrid p110
+ 15  24-25  SpecioChartGrid p110
+ 15  25-26  SpecioChartVolume p110
+ 15  26-27  SpecioChartGrid p110
+ 15  27-28  SpecioChartGrid p110
+ 15  28-29  SpecioChartVolume p110
+ 15  29-30  SpecioChartGrid p110
+ 15  30-31  SpecioChartGrid p110
+ 15  31-32  SpecioChartVolume p110
+ 15  32-33  SpecioChartGrid p110
+ 15  33-34  SpecioChartGrid p110
+ 15  34-35  SpecioChartVolume p110
+ 15  35-37  SpecioChartGrid p110
+ 15  37-38  SpecioChartGrid p110
+ 15  38-39  SpecioChartError p110
+ 15  39-40  SpecioChartGrid p110
+ 15  40-43  SpecioChartGrid p110
+ 15  43-44  SpecioChartGrid p110
+ 15  44-45  SpecioChartVolume p110
+ 15  45-46  SpecioChartGrid p110
+ 15  46-47  SpecioChartGrid p110
+ 15  47-48  SpecioChartVolume p110
+ 15  48-50  SpecioChartGrid p110
+ 15  51-52  SpecioAnalyticsBorder p110
+ 16   2-3   SpecioAnalyticsBorder p110
+ 16   4-9   SpecioAnalyticsMuted p110
+ 16   9-11  SpecioAnalyticsBorder p110
+ 16  11-14  SpecioChartSelected p140
+ 16  12-13  SpecioChartVolume p110
+ 16  15-16  SpecioChartVolume p110
+ 16  18-19  SpecioChartVolume p110
+ 16  25-26  SpecioChartVolume p110
+ 16  28-29  SpecioChartVolume p110
+ 16  31-32  SpecioChartVolume p110
+ 16  34-35  SpecioChartVolume p110
+ 16  38-39  SpecioChartError p110
+ 16  44-45  SpecioChartVolume p110
+ 16  47-48  SpecioChartVolume p110
+ 16  51-52  SpecioAnalyticsBorder p110
+ 17   2-3   SpecioAnalyticsBorder p110
+ 17   4-9   SpecioAnalyticsMuted p110
+ 17   9-50  SpecioAnalyticsBorder p110
+ 17  11-14  SpecioAnalyticsEvents p140
+ 17  11-14  SpecioChartSelected p140
+ 17  51-52  SpecioAnalyticsBorder p110
+ 18   2-3   SpecioAnalyticsBorder p110
+ 18   4-50  SpecioAnalyticsMuted p110
+ 18  51-52  SpecioAnalyticsBorder p110
+ 19   2-3   SpecioAnalyticsBorder p110
+ 19   4-6   SpecioChartVolume p110
+ 19   6-14  SpecioAnalyticsMuted p110
+ 19  14-16  SpecioChartError p110
+ 19  16-24  SpecioAnalyticsMuted p110
+ 19  24-26  SpecioChartFatal p110
+ 19  26-31  SpecioAnalyticsMuted p110
+ 19  51-52  SpecioAnalyticsBorder p110
+ 20   2-52  SpecioAnalyticsBorder p110
+ 22   2-52  SpecioAnalyticsBorder p110
+ 23   2-3   SpecioAnalyticsBorder p110
+ 23   4-25  SpecioAnalyticsHeading p110
+ 23  51-52  SpecioAnalyticsBorder p110
+ 24   2-3   SpecioAnalyticsBorder p110
+ 24   4-10  SpecioAnalyticsEvents p110
+ 24  11-17  SpecioAnalyticsEvents p110
+ 24  17-27  SpecioChartTrack p110
+ 24  27-43  SpecioText p110
+ 24  43-50  SpecioAnalyticsMuted p110
+ 24  51-52  SpecioAnalyticsBorder p110
+ 25   2-3   SpecioAnalyticsBorder p110
+ 25   4-10  SpecioAnalyticsWarning p110
+ 25  11-14  SpecioAnalyticsWarning p110
+ 25  14-27  SpecioChartTrack p110
+ 25  27-43  SpecioText p110
+ 25  43-50  SpecioAnalyticsMuted p110
+ 25  51-52  SpecioAnalyticsBorder p110
+ 26   2-3   SpecioAnalyticsBorder p110
+ 26   4-10  SpecioAnalyticsMuted p110
+ 26  11-13  SpecioAnalyticsMuted p110
+ 26  13-27  SpecioChartTrack p110
+ 26  27-43  SpecioText p110
+ 26  43-50  SpecioAnalyticsMuted p110
+ 26  51-52  SpecioAnalyticsBorder p110
+ 27   2-3   SpecioAnalyticsBorder p110
+ 27   4-10  SpecioAnalyticsError p110
+ 27  11-13  SpecioAnalyticsError p110
+ 27  13-27  SpecioChartTrack p110
+ 27  27-43  SpecioText p110
+ 27  43-50  SpecioAnalyticsMuted p110
+ 27  51-52  SpecioAnalyticsBorder p110
+ 28   2-3   SpecioAnalyticsBorder p110
+ 28   4-10  SpecioAnalyticsError p110
+ 28  11-12  SpecioAnalyticsError p110
+ 28  12-27  SpecioChartTrack p110
+ 28  27-43  SpecioText p110
+ 28  43-50  SpecioAnalyticsMuted p110
+ 28  51-52  SpecioAnalyticsBorder p110
+ 29   2-3   SpecioAnalyticsBorder p110
+ 29   4-10  SpecioAnalyticsMuted p110
+ 29  11-12  SpecioAnalyticsMuted p110
+ 29  12-27  SpecioChartTrack p110
+ 29  27-43  SpecioText p110
+ 29  43-50  SpecioAnalyticsMuted p110
+ 29  51-52  SpecioAnalyticsBorder p110
+ 30   2-3   SpecioAnalyticsBorder p110
+ 30   4-10  SpecioAnalyticsMuted p110
+ 30  11-12  SpecioAnalyticsMuted p110
+ 30  12-27  SpecioChartTrack p110
+ 30  27-43  SpecioText p110
+ 30  43-50  SpecioAnalyticsMuted p110
+ 30  51-52  SpecioAnalyticsBorder p110
+ 31   2-52  SpecioAnalyticsBorder p110
+ 33   2-52  SpecioAnalyticsBorder p110
+ 34   2-3   SpecioAnalyticsBorder p110
+ 34   4-24  SpecioAnalyticsHeading p110
+ 34  31-50  SpecioAnalyticsMuted p110
+ 34  51-52  SpecioAnalyticsBorder p110
+ 35   2-3   SpecioAnalyticsBorder p110
+ 35   4-6   SpecioAnalyticsError p110
+ 35   6-47  SpecioText p110
+ 35  47-50  SpecioAnalyticsMuted p110
+ 35  51-52  SpecioAnalyticsBorder p110
+ 36   2-3   SpecioAnalyticsBorder p110
+ 36   4-6   SpecioAnalyticsError p110
+ 36   6-47  SpecioText p110
+ 36  47-50  SpecioAnalyticsMuted p110
+ 36  51-52  SpecioAnalyticsBorder p110
+ 37   2-3   SpecioAnalyticsBorder p110
+ 37   4-6   SpecioAnalyticsError p110
+ 37   6-47  SpecioText p110
+ 37  47-50  SpecioAnalyticsMuted p110
+ 37  51-52  SpecioAnalyticsBorder p110
+ 38   2-52  SpecioAnalyticsBorder p110
+ 39   2-33  SpecioAnalyticsEvents p110
+ 40   2-30  SpecioAnalyticsWarning p110
+ 41   2-52  SpecioChrome p85
+ 41   3-8   SpecioAnalyticsEvents p110
+ 41   8-19  SpecioAnalyticsMuted p110
+ 41  21-22  SpecioAnalyticsEvents p110
+ 41  22-29  SpecioAnalyticsMuted p110
+ 41  31-32  SpecioAnalyticsEvents p110
+ 41  32-39  SpecioAnalyticsMuted p110
+ 41  42-43  SpecioAnalyticsEvents p110
+ 41  43-51  SpecioAnalyticsMuted p110
+-- cursor --
+line 17 col 1  topline 1 leftcol 0

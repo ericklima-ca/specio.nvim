@@ -18,8 +18,13 @@ function M.open(opts, cb)
   session.open(opts or {}, cb)
 end
 
+---Open the action palette for the current buffer.
+function M.actions()
+  require("specio.ui.palette").open()
+end
+
 ---Open the Specio workspace switcher.
----@param opts table|nil { query?: string, picker?: string, layout?: string }
+---@param opts table|nil { query?: string, layout?: string }
 function M.switch(opts)
   require("specio.ui.switcher").open(opts)
 end

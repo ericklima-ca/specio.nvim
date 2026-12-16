@@ -1,51 +1,6 @@
 local M = {}
 
----@param enabled boolean
----@return table
-function M.glyphs(enabled)
-  if enabled then
-    return {
-      rule = "─",
-      sep = " · ",
-      sort_asc = "▲",
-      sort_desc = "▼",
-      ellipsis = "…",
-      missing = "∅",
-      empty = '""',
-      filter = "⏷",
-      stale = "⚠ STALE",
-      more_left = "◀",
-      more_right = "▶",
-      expanded = "▼",
-      collapsed = "▶",
-      dup_warn = "⚠ dup",
-      prec_warn = "⚠ >53b",
-      merge_h = "←",
-      merge_v = "↑",
-      merge_in = "↖",
-    }
-  end
-  return {
-    rule = "-",
-    sep = " | ",
-    sort_asc = "^",
-    sort_desc = "v",
-    ellipsis = "..",
-    missing = "<missing>",
-    empty = '""',
-    filter = "*",
-    stale = "! STALE",
-    more_left = "<",
-    more_right = ">",
-    expanded = "v",
-    collapsed = ">",
-    dup_warn = "! dup",
-    prec_warn = "! >53b",
-    merge_h = "<",
-    merge_v = "^",
-    merge_in = "+",
-  }
-end
+M.glyphs = require("specio.ui.icons").glyphs
 
 ---@param n integer|nil
 ---@return string
@@ -89,8 +44,10 @@ function M.truncate_display(str, max_width, ellipsis)
   end
 
   local ell_w = vim.api.nvim_strwidth(ellipsis)
-  if max_width <= ell_w then
-    return vim.fn.strcharpart(ellipsis, 0, max_width), true
+  if max_width < ell_w then
+    return string.rep(".", max_width), true
+  elseif max_width == ell_w then
+    return ellipsis, true
   end
 
   local target = max_width - ell_w

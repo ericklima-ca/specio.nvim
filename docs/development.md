@@ -41,7 +41,7 @@ test framework dependencies.
 
 ### Render goldens
 
-`tests/integration/test_render_goldens.lua` renders the Workbook and Table views at fixed editor
+`tests/integration/test_render_goldens.lua` renders Specio views at fixed editor
 sizes and compares each result with a golden in `tests/goldens/`. A golden holds the exact buffer
 text, every highlight extmark (position, group and priority), the cursor and the window view, so
 any visible change to rendering fails the test with a line diff.

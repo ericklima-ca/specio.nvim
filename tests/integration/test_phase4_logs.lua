@@ -47,7 +47,7 @@ h.describe("Phase 4: End-to-end Log Event Stream & Live Follow vertical slice", 
     h.assert.matches(rendered, "LEVEL")
     h.assert.matches(rendered, "ERROR")
     h.assert.matches(rendered, "FATAL")
-    h.assert.matches(rendered, "%(%+4 lines%)")
+    h.assert.matches(rendered, "4 more")
 
     -- Jump to next error (`]e`) -> lands on event index 6 (`#ORD-99412` multiline stack trace)
     local jres, jerr = wait_cb(function(done)

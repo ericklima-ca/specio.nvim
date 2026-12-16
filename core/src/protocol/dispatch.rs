@@ -5,7 +5,6 @@ use rmpv::Value;
 use tracing::{debug, info, warn};
 
 use crate::errors::{Result, SpecioError};
-use crate::models::events::EventFilterSpec;
 use crate::models::tree::TreeSearchQuery;
 use crate::models::workbook::WorkbookSearchQuery;
 use crate::models::{sanitize_multiline, InspectedCell};
@@ -13,23 +12,24 @@ use crate::operations::export::{export_selection, ExportRequest};
 use crate::operations::filter::FilterSpec;
 use crate::operations::search::{search_table, SearchQuery};
 use crate::protocol::types::{
-    CancelParams, CancelResult, Capabilities, CapabilitiesResult, EventsAppendedNotification,
-    EventsFollowParams, EventsFollowResult, EventsInspectParams, EventsInspectResult,
-    EventsJumpSeverityParams, EventsJumpSeverityResult, EventsSearchParams, EventsSearchResult,
-    EventsSetFilterParams, EventsSetFilterResult, EventsViewportParams, EventsViewportResult,
-    HandshakeParams, HandshakeResult, OkResult, ProgressNotification, RawViewportParams,
-    RawViewportResult, SessionCloseResult, SessionIdParams, SessionOpenParams,
-    SessionRefreshParams, TableExportParams, TableInspectCellParams, TableInspectCellResult,
-    TableSearchParams, TableSearchResult, TableSetFiltersParams, TableSetFiltersResult,
-    TableSetSortParams, TableSetSortResult, TableViewportParams, TableViewportResult,
-    TreeChildrenParams, TreeChildrenResult, TreeExpandRecursiveParams, TreeExpandRecursiveResult,
-    TreeInspectNodeParams, TreeInspectNodeResult, TreeSearchParams, TreeSearchResult,
-    TreeSelectRecordParams, TreeSelectRecordResult, ViewportRow, WorkbookExportParams,
-    WorkbookInspectCellParams, WorkbookInspectCellResult, WorkbookProjectDatasetParams,
-    WorkbookSearchParams, WorkbookSearchResult, WorkbookSelectSheetParams,
-    WorkbookSheetLayoutParams, WorkbookSheetLayoutResult, WorkbookSheetsResult,
-    WorkbookViewportParams, WorkbookViewportResult, CORE_VERSION, MAX_SUPPORTED_VERSION,
-    MIN_SUPPORTED_VERSION, PROTOCOL_VERSION,
+    CancelParams, CancelResult, Capabilities, CapabilitiesResult, EventsAnalyticsParams,
+    EventsAnalyticsResult, EventsAppendedNotification, EventsFollowParams, EventsFollowResult,
+    EventsInspectParams, EventsInspectResult, EventsJumpSeverityParams, EventsJumpSeverityResult,
+    EventsSearchParams, EventsSearchResult, EventsSetFilterParams, EventsSetFilterResult,
+    EventsViewportParams, EventsViewportResult, HandshakeParams, HandshakeResult, OkResult,
+    ProgressNotification, RawViewportParams, RawViewportResult, SessionCloseResult,
+    SessionIdParams, SessionOpenParams, SessionRefreshParams, TableExportParams,
+    TableInspectCellParams, TableInspectCellResult, TableSearchParams, TableSearchResult,
+    TableSetFiltersParams, TableSetFiltersResult, TableSetSortParams, TableSetSortResult,
+    TableViewportParams, TableViewportResult, TreeChildrenParams, TreeChildrenResult,
+    TreeExpandRecursiveParams, TreeExpandRecursiveResult, TreeInspectNodeParams,
+    TreeInspectNodeResult, TreeSearchParams, TreeSearchResult, TreeSelectRecordParams,
+    TreeSelectRecordResult, ViewportRow, WorkbookExportParams, WorkbookInspectCellParams,
+    WorkbookInspectCellResult, WorkbookProjectDatasetParams, WorkbookSearchParams,
+    WorkbookSearchResult, WorkbookSelectSheetParams, WorkbookSheetLayoutParams,
+    WorkbookSheetLayoutResult, WorkbookSheetsResult, WorkbookViewportParams,
+    WorkbookViewportResult, CORE_VERSION, MAX_SUPPORTED_VERSION, MIN_SUPPORTED_VERSION,
+    PROTOCOL_VERSION,
 };
 use crate::protocol::{decode_params, encode_response_ok, NotificationSender};
 use crate::sessions::cancel::CancelToken;
@@ -642,6 +642,43 @@ impl Dispatcher {
                 .map_err(|e| SpecioError::Internal(format!("worker join error: {e}")))??;
                 encode_response_ok(request_id, &res)
             }
+            "events.analytics" => {
+                let p: EventsAnalyticsParams = decode_params(params)?;
+                let sessions = self.sessions.clone();
+                let sid = p.session_id;
+                let cancel = sessions.register_cancel(request_id, Some(sid.clone()));
+                let res = tokio::task::spawn_blocking(move || {
+                    let res = (|| {
+                        let state = sessions.ensure_events(&sid, &cancel)?;
+                        let stream = state
+                            .require_events()?
+                            .read()
+                            .expect("events read lock poisoned");
+                        let indices = state.event_view_rows.as_deref().map(Vec::as_slice);
+                        let chart = stream.analytics(
+                            p.options,
+                            &state.active_event_filter,
+                            indices,
+                            &cancel,
+                        )?;
+                        Ok::<_, SpecioError>(EventsAnalyticsResult {
+                            source_revision: state.source_revision,
+                            view_revision: state.view_revision,
+                            events_meta: stream.metadata(
+                                state.filtered_event_count(&stream),
+                                state.events_following,
+                                state.events_paused,
+                            ),
+                            chart,
+                        })
+                    })();
+                    sessions.unregister_cancel(request_id);
+                    res
+                })
+                .await
+                .map_err(|e| SpecioError::Internal(format!("worker join error: {e}")))??;
+                encode_response_ok(request_id, &res)
+            }
             "events.inspect" => {
                 let p: EventsInspectParams = decode_params(params)?;
                 let sessions = self.sessions.clone();
@@ -678,12 +715,7 @@ impl Dispatcher {
                 let p: EventsSetFilterParams = decode_params(params)?;
                 let sessions = self.sessions.clone();
                 let sid = p.session_id.clone();
-                let spec = EventFilterSpec {
-                    severities: p.severities,
-                    query: p.query.filter(|q| !q.is_empty()),
-                    mode: p.mode,
-                    case_sensitive: p.case_sensitive,
-                };
+                let spec = p.filter;
                 let cancel = sessions.register_cancel(request_id, Some(sid.clone()));
                 let snap = tokio::task::spawn_blocking(move || {
                     let res = sessions.update_event_filter(&sid, spec, &cancel);

@@ -49,7 +49,7 @@ fn opens_multiformat_log_with_stack_traces_sanitization_filters_and_search() {
 
     assert_eq!(snap.format, "log");
     assert_eq!(snap.default_view, "events");
-    assert_eq!(snap.available_views, vec!["events", "raw"]);
+    assert_eq!(snap.available_views, vec!["events", "analytics", "raw"]);
 
     let meta = snap.events_meta.as_ref().unwrap();
     assert_eq!(meta.total_events, 6);
@@ -123,6 +123,7 @@ fn opens_multiformat_log_with_stack_traces_sanitization_filters_and_search() {
                 query: None,
                 mode: EventSearchMode::Plain,
                 case_sensitive: false,
+                ..EventFilterSpec::default()
             },
             &CancelToken::new(),
         )
@@ -137,6 +138,7 @@ fn opens_multiformat_log_with_stack_traces_sanitization_filters_and_search() {
             query: Some("[unclosed".into()),
             mode: EventSearchMode::Regex,
             case_sensitive: false,
+            ..EventFilterSpec::default()
         },
         &CancelToken::new(),
     );
@@ -181,6 +183,7 @@ fn live_follow_handles_appends_partial_lines_continuations_truncation_and_rotati
                 query: None,
                 mode: EventSearchMode::Plain,
                 case_sensitive: false,
+                ..EventFilterSpec::default()
             },
             &CancelToken::new(),
         )

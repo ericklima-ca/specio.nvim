@@ -1,5 +1,8 @@
 local config = require("specio.config")
-local help_ui = require("specio.ui.help")
+local modal = require("specio.ui.modal")
+local actions = require("specio.actions.registry")
+local action_context = require("specio.actions.context")
+local chrome = require("specio.ui.chrome")
 local highlights = require("specio.ui.highlights")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
@@ -79,8 +82,8 @@ function TreeView:_metrics()
   local win_w, win_h = layout.window_dimensions(win)
   local header_lines = 2
   local footer_lines = 0
-  if cfg.ui.show_status or cfg.ui.show_help then
-    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (cfg.ui.show_help and 1 or 0)
+  if cfg.ui.show_status or chrome.show_hints() then
+    footer_lines = 1 + (cfg.ui.show_status and 1 or 0) + (chrome.show_hints() and 1 or 0)
   end
   local body_h = math.max(1, win_h - header_lines - footer_lines)
   return body_h, win_w, header_lines
@@ -449,7 +452,7 @@ function TreeView:prompt_goto_row()
   if total == 0 then
     return
   end
-  vim.ui.input({
+  modal.input({
     prompt = string.format("Go to visible node line (1..%s): ", text.format_int(total)),
   }, function(input)
     if not input or vim.trim(input) == "" then
@@ -648,8 +651,10 @@ function M.parse_search_input(input)
 end
 
 function TreeView:prompt_search()
-  vim.ui.input({
-    prompt = "Tree Search (prefix key:, val:, re:, cs:): ",
+  modal.input({
+    title = "Search tree",
+    icon = "search",
+    hint = "key: keys   val: values   re: regex   cs: case-sensitive",
     default = self.last_search_input or "",
   }, function(input)
     if input == nil then
@@ -840,45 +845,25 @@ function TreeView:render()
     end
   end
 
-  -- Title bar
-  local left_title = " Specio / " .. (self.session.name or "Untitled")
-  local right_parts = {}
-  if self.session.stale then
-    table.insert(right_parts, g.stale)
+  chrome.header(lines, add_mark, self.session, "tree", self.loading_message, win_w, g)
+
+  local node = self:current_node()
+  local pointer = node and node.pointer
+  local path = "$"
+  if type(pointer) == "string" and pointer ~= "" then
+    path = path .. pointer:gsub("/", " / "):gsub("~1", "/"):gsub("~0", "~")
   end
-  if self.loading_message then
-    table.insert(right_parts, self.loading_message)
-  end
+  local breadcrumb = { { path, "SpecioBreadcrumb" } }
   if self.session.format == "jsonl" and self.session.jsonl_total_records then
-    table.insert(
-      right_parts,
-      string.format(
-        "Record %s/%s",
-        text.format_int((self.session.jsonl_record_index or 0) + 1),
-        text.format_int(self.session.jsonl_total_records)
-      )
-    )
+    breadcrumb[#breadcrumb + 1] = string.format("Record %s/%s",
+      text.format_int((self.session.jsonl_record_index or 0) + 1),
+      text.format_int(self.session.jsonl_total_records))
   end
-  table.insert(right_parts, "TREE")
-  local right_badge = table.concat(right_parts, "  ") .. " "
-
-  local lw = vim.api.nvim_strwidth(left_title)
-  local rw = vim.api.nvim_strwidth(right_badge)
-  if lw + rw + 2 > win_w then
-    left_title = text.truncate_display(left_title, math.max(10, win_w - rw - 2), g.ellipsis)
-    lw = vim.api.nvim_strwidth(left_title)
-  end
-  local title_gap = string.rep(" ", math.max(1, win_w - lw - rw))
-  local title_line = left_title .. title_gap .. right_badge
-  table.insert(lines, title_line)
-  add_mark(0, 0, #left_title, "SpecioTitle", 110)
-  add_mark(0, #title_line - #"TREE ", #title_line, "SpecioBadge", 120)
-
-  table.insert(lines, rule)
-  add_mark(1, 0, #rule, "SpecioSeparator", 100)
+  chrome.status(lines, add_mark, breadcrumb, win_w, g)
 
   -- Dynamic left-column alignment width for crisp key : value columns
-  local key_col_w = math.max(24, math.min(44, math.floor(win_w * 0.42)))
+  local key_col_w = math.max(8, math.min(44, math.floor(win_w * 0.42)))
+  local max_indent = math.max(0, math.floor((key_col_w - 7) / 2))
 
   if self.error_message then
     table.insert(lines, " Error: " .. self.error_message)
@@ -900,13 +885,14 @@ function TreeView:render()
       if not entry then
         table.insert(lines, "")
       elseif entry.kind == "load_more" then
-        local indent = " " .. string.rep("  ", entry.depth)
+        local indent = " " .. string.rep(g.guide .. " ", math.min(entry.depth, max_indent))
         local txt = string.format(
           "%s%s Load more (%s remaining — press Enter or Space)",
           indent,
           g.ellipsis,
           text.format_int(entry.remaining)
         )
+        txt = text.truncate_display(txt, win_w, g.ellipsis)
         table.insert(lines, txt)
         add_mark(lnum, 0, #txt, "SpecioStatus", 110)
         if row_idx == self.cursor_idx then
@@ -915,7 +901,7 @@ function TreeView:render()
       else
         local node = self.nodes[entry.node_id]
         local is_active = (row_idx == self.cursor_idx)
-        local indent = " " .. string.rep("  ", entry.depth)
+        local indent = " " .. string.rep(g.guide .. " ", math.min(entry.depth, max_indent))
         local toggle_str
         if node.is_container then
           toggle_str = (self.expanded[node.node_id] and g.expanded or g.collapsed) .. " "
@@ -923,17 +909,17 @@ function TreeView:render()
           toggle_str = "  "
         end
 
-        local label_str = node.label or ""
+        local label_str = (entry.depth > max_indent and g.ellipsis or "") .. (node.label or ""):gsub("%c", " ")
         local left_raw = indent .. toggle_str .. label_str
         local left_disp_w = vim.api.nvim_strwidth(left_raw)
         local left_text = left_raw
         if left_disp_w > key_col_w - 2 then
-          left_text = text.truncate_display(left_raw, math.max(8, key_col_w - 2), g.ellipsis)
+          left_text = text.truncate_display(left_raw, math.max(vim.fn.strdisplaywidth(indent .. toggle_str), key_col_w - 2), g.ellipsis)
           left_disp_w = vim.api.nvim_strwidth(left_text)
         end
         local pad = string.rep(" ", math.max(2, key_col_w - left_disp_w))
 
-        local val_max = math.max(12, win_w - left_disp_w - #pad - 2)
+        local val_max = math.max(0, win_w - left_disp_w - #pad)
         local preview = node.preview or ""
         if node.is_container and not cfg.tree.show_counts then
           preview = node.kind == "object" and "Object" or "Array"
@@ -947,9 +933,10 @@ function TreeView:render()
           suffix = suffix .. "  " .. g.prec_warn
         end
 
+        suffix = text.truncate_display(suffix, math.max(0, val_max - 4), g.ellipsis)
         local preview_fit, was_trunc = text.truncate_display(
           preview,
-          math.max(8, val_max - vim.api.nvim_strwidth(suffix)),
+          math.max(0, val_max - vim.api.nvim_strwidth(suffix)),
           g.ellipsis
         )
         if node.truncated and not was_trunc then
@@ -967,6 +954,7 @@ function TreeView:render()
         local val_start = #left_text + #pad
         local val_end = val_start + #preview_fit
 
+        add_mark(lnum, 0, #indent, "SpecioIndent", 105)
         if node.is_container then
           add_mark(lnum, toggle_start, toggle_end, "SpecioTreeToggle", 115)
         end
@@ -978,7 +966,7 @@ function TreeView:render()
 
         local val_hl = highlights.for_value(node.kind or "string", node.preview)
         add_mark(lnum, val_start, val_end, val_hl, 115)
-        if was_trunc and #preview_fit >= #g.ellipsis then
+        if was_trunc and vim.endswith(preview_fit, g.ellipsis) then
           add_mark(lnum, val_end - #g.ellipsis, val_end, "SpecioTruncated", 120)
         end
         if #suffix > 0 then
@@ -988,7 +976,7 @@ function TreeView:render()
         local match_idx = self.search_match_map[node.node_id]
         if match_idx then
           local mhl = (match_idx == self.current_match_idx) and "SpecioMatchCurrent" or "SpecioMatch"
-          add_mark(lnum, label_start, val_end, mhl, 130)
+          add_mark(lnum, label_start, val_end, mhl, match_idx == self.current_match_idx and 150 or 130)
         end
 
         if is_active then
@@ -1000,7 +988,7 @@ function TreeView:render()
   end
 
   -- Footer
-  if cfg.ui.show_status or cfg.ui.show_help then
+  if cfg.ui.show_status or chrome.show_hints() then
     table.insert(lines, rule)
     add_mark(#lines - 1, 0, #rule, "SpecioSeparator", 100)
 
@@ -1008,11 +996,7 @@ function TreeView:render()
       local cur = self:current_node()
       local parts = {}
       if cur then
-        table.insert(parts, "Path: " .. (cur.jsonpath or "$"))
-        table.insert(
-          parts,
-          "Pointer: " .. ((cur.pointer and cur.pointer ~= "") and cur.pointer or "/")
-        )
+        table.insert(parts, { cur.kind or "Node", "SpecioBreadcrumb" })
         table.insert(parts, "Line " .. text.format_int(cur.source_line or 1))
       end
       table.insert(
@@ -1034,46 +1018,11 @@ function TreeView:render()
           )
         )
       end
-      local status_line = " " .. table.concat(parts, g.sep)
-      table.insert(lines, status_line)
-      add_mark(#lines - 1, 0, #status_line, "SpecioStatus", 110)
+      chrome.status(lines, add_mark, parts, win_w, g)
     end
 
-    if cfg.ui.show_help then
-      local hints = {
-        { "Space", "Toggle" },
-        { "E", "Expand" },
-        { "Enter", "Inspect" },
-        { "/", "Search" },
-        { "y/Y", "Copy/Subtree" },
-        { "gp", "Pointer" },
-      }
-      if vim.tbl_contains(self.session.available_views, "table") then
-        table.insert(hints, { "T", "Table" })
-      end
-      if self.session.format == "jsonl" then
-        table.insert(hints, { "[r/]r", "Record" })
-      end
-      table.insert(hints, { "?", "Help" })
-
-      local hparts = { " " }
-      local hline_idx = #lines
-      local bpos = 1
-      for idx, item in ipairs(hints) do
-        if idx > 1 then
-          table.insert(hparts, "  ")
-          bpos = bpos + 2
-        end
-        local k = item[1]
-        local d = " " .. item[2]
-        table.insert(hparts, k)
-        add_mark(hline_idx, bpos, bpos + #k, "SpecioHintKey", 110)
-        bpos = bpos + #k
-        table.insert(hparts, d)
-        add_mark(hline_idx, bpos, bpos + #d, "SpecioHintDesc", 110)
-        bpos = bpos + #d
-      end
-      table.insert(lines, table.concat(hparts))
+    if chrome.show_hints() then
+      chrome.footer(lines, add_mark, "tree", self, win_w, g)
     end
   end
 
@@ -1156,7 +1105,6 @@ function TreeView:bind_keymaps()
   end
 
   local buf = ws.buf
-  local km = cfg.keymaps
   local function map(lhs, rhs, desc)
     if type(lhs) == "string" and lhs ~= "" then
       vim.keymap.set("n", lhs, rhs, { buffer = buf, silent = true, nowait = true, desc = desc })
@@ -1187,52 +1135,7 @@ function TreeView:bind_keymaps()
       self:jump_to_row(#self.visible_rows - 1)
     end
   end, "Specio Tree: last node or [count]")
-  map(km.goto_row, function() self:prompt_goto_row() end, "Specio Tree: jump to visible line")
-
-  -- Hierarchy controls
-  map("<Space>", function() self:toggle_current() end, "Specio Tree: expand/collapse")
-  map("l", function() self:toggle_current() end, "Specio Tree: expand/collapse")
-  map("<Right>", function() self:toggle_current() end, "Specio Tree: expand/collapse")
-  map("h", function() self:collapse_or_parent() end, "Specio Tree: collapse or parent")
-  map("<Left>", function() self:collapse_or_parent() end, "Specio Tree: collapse or parent")
-  map("]n", function() self:jump_sibling(1) end, "Specio Tree: next sibling")
-  map("[n", function() self:jump_sibling(-1) end, "Specio Tree: previous sibling")
-  map("J", function() self:jump_sibling(1) end, "Specio Tree: next sibling")
-  map("K", function() self:jump_sibling(-1) end, "Specio Tree: previous sibling")
-  map("E", function() self:expand_recursive_current(4) end, "Specio Tree: recursive expand")
-  map("C", function() self:collapse_all() end, "Specio Tree: collapse all")
-
-  -- Inspection, Search, Copy, Navigation
-  map(km.inspect, function() self:inspect_current() end, "Specio Tree: inspect node")
-  map(km.search, function() self:prompt_search() end, "Specio Tree: search keys/values")
-  map(km.next_match, function() self:next_match(1) end, "Specio Tree: next match")
-  map(km.prev_match, function() self:next_match(-1) end, "Specio Tree: previous match")
-  map("<Esc>", function()
-    if self.search_query then
-      self:clear_search()
-      self:render()
-    end
-  end, "Specio Tree: clear search")
-  map("y", function() self:yank_current(false) end, "Specio Tree: copy value")
-  map("Y", function() self:yank_current(true) end, "Specio Tree: copy subtree JSON")
-  map("gp", function() self:yank_path(false) end, "Specio Tree: copy JSON Pointer")
-  map("gP", function() self:yank_path(true) end, "Specio Tree: copy JSONPath")
-  map(km.goto_source, function() self:goto_source() end, "Specio Tree: jump to source")
-  map("]r", function() self:step_jsonl_record(1) end, "Specio Tree: next JSONL record")
-  map("[r", function() self:step_jsonl_record(-1) end, "Specio Tree: previous JSONL record")
-
-  -- View switching & lifecycle
-  map("T", function()
-    local ok, reason = self.session:switch_view("table")
-    if not ok then
-      vim.notify("Specio: " .. reason, vim.log.levels.INFO)
-    end
-  end, "Specio Tree: switch to Table view")
-  map(km.raw, function() self.session:switch_view("raw") end, "Specio Tree: raw view")
-  map(km.workspaces, function() require("specio.ui.switcher").open() end, "Specio Tree: switch workspace")
-  map(km.refresh, function() self.session:refresh() end, "Specio Tree: refresh")
-  map(km.help, function() help_ui.open("tree") end, "Specio Tree: help")
-  map(km.close, function() self.session:close() end, "Specio Tree: close")
+  actions.bind(action_context.for_view(self.session, "tree", self))
 end
 
 return M

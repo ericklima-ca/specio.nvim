@@ -49,7 +49,7 @@ h.describe("Phase 1: End-to-end CSV/TSV vertical slice", function()
     -- Verify rendered buffer contains title, frozen header, and leading-zero SKU 00101
     local buf_lines = vim.api.nvim_buf_get_lines(sess.workspace.buf, 0, -1, false)
     local joined = table.concat(buf_lines, "\n")
-    h.assert.matches(joined, "Specio / inventory%.csv")
+    h.assert.matches(joined, "SPECIO%s+inventory%.csv")
     h.assert.matches(joined, "TABLE")
     h.assert.matches(joined, "00101")
     h.assert.matches(joined, "Laptop Pro 14")

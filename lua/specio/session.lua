@@ -1,4 +1,5 @@
 local client_mod = require("specio.core.client")
+local analytics_view_mod = require("specio.views.analytics")
 local events_view_mod = require("specio.views.events")
 local inspector = require("specio.ui.inspector")
 local layout = require("specio.ui.layout")
@@ -196,6 +197,7 @@ function M.create(client, snapshot, opts)
   self.views.tree = tree_view_mod.new(self)
   self.views.workbook = workbook_view_mod.new(self)
   self.views.events = events_view_mod.new(self)
+  self.views.analytics = analytics_view_mod.new(self)
   self.views.raw = raw_view_mod.new(self)
 
   active_sessions[self.workspace_id] = self
@@ -342,6 +344,7 @@ end
 
 function Session:_on_hide()
   self.visible = false
+  self.views.analytics:cancel()
   inspector.close(self, { restore_focus = false })
   if self.views and self.views.events and self.views.events.on_hide then
     self.views.events:on_hide()
@@ -638,6 +641,7 @@ function Session:switch_view(view_name)
     and view_name ~= "tree"
     and view_name ~= "workbook"
     and view_name ~= "events"
+    and view_name ~= "analytics"
     and view_name ~= "raw"
   then
     return false, string.format("View '%s' is not available for format '%s'.", view_name, self.format)
@@ -665,7 +669,13 @@ function Session:switch_view(view_name)
   end
 
   local prev_view = self.active_view
-  if prev_view == "events" and view_name ~= "events" and self.views.events and self.views.events.on_deactivate then
+  if prev_view == "analytics" and view_name ~= "analytics" then
+    self.views.analytics:cancel()
+  end
+  if prev_view == "events" and view_name ~= "events" then
+    self.views.analytics.drill_origin = nil
+  end
+  if (prev_view == "events" or prev_view == "analytics") and view_name ~= "events" and view_name ~= "analytics" then
     self.views.events:on_deactivate()
   end
   if prev_view == "workbook" and view_name ~= "workbook" then
@@ -735,6 +745,7 @@ function Session:_on_backend_exit(_code, _signal, was_stopping)
       self.views.workbook.error_message = err_msg
     end
   end
+  self.views.analytics:reset()
   if self.views.events then
     self.views.events.loading_message = nil
     self.views.events.inflight_pages = {}
@@ -797,6 +808,7 @@ function Session:_apply_snapshot(snap)
     self.views.workbook.error_message = nil
     self.views.workbook:reset_for_sheet_change()
   end
+  self.views.analytics:reset()
   if self.views.events then
     self.views.events.error_message = nil
     self.views.events:reset_from_session()
@@ -974,6 +986,7 @@ function Session:close(opts)
     self.unsubscribe_client_exit()
     self.unsubscribe_client_exit = nil
   end
+  self.views.analytics:cancel()
   if self.views and self.views.events and self.views.events.destroy then
     self.views.events:destroy()
   end

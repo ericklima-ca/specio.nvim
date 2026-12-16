@@ -57,7 +57,7 @@ end
 ---@param icons boolean
 ---@return boolean
 function M.unicode_ok(icons)
-  return icons and vim.o.ambiwidth ~= "double"
+  return require("specio.ui.icons").unicode(icons) and vim.o.ambiwidth ~= "double"
 end
 
 ---Vertical glyph for a border style.

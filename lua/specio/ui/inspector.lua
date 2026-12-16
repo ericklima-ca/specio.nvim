@@ -1,6 +1,10 @@
 local config = require("specio.config")
+local frame = require("specio.ui.frame")
 local highlights = require("specio.ui.highlights")
 local text = require("specio.utils.text")
+local chrome = require("specio.ui.chrome")
+local icons = require("specio.ui.icons")
+local registry = require("specio.actions.registry")
 
 local M = {}
 
@@ -33,68 +37,129 @@ local function resolve_parent_win(session)
   return session and session.workspace and session.workspace.win or nil
 end
 
----@param session table
----@param data table TableInspectCellResult from backend
-function M.open(session, data)
-  M.close(session)
+local function inspector_action(id, label, icon, lhs, execute)
+  return {
+    id = "inspector." .. id,
+    label = label,
+    icon = icon,
+    category = "Inspection",
+    lhs = lhs,
+    execute = execute,
+    inspector = true,
+    inspector_keys = true,
+  }
+end
 
+local function copy(id, label, lhs, value)
+  return inspector_action(id, "Copy " .. label, "copy", lhs, function()
+    copy_to_registers(type(value) == "string" and value or "", label)
+  end)
+end
+
+local function source_action(session, location)
+  return inspector_action("source", "Jump to source", "goto", "gd", function()
+    M.close(session)
+    session:jump_to_source(location)
+  end)
+end
+
+local function panel(session, title, data)
+  M.close(session)
   local cfg = config.get()
   local g = text.glyphs(cfg.ui.icons)
-  local parent_win = resolve_parent_win(session)
-  local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
-      and vim.api.nvim_win_get_width(parent_win)
-    or vim.o.columns
+  local parent = resolve_parent_win(session)
+  local parent_width = parent and vim.api.nvim_win_is_valid(parent) and vim.api.nvim_win_get_width(parent) or 0
+  local split = parent_width >= 100 and not is_floating_win(parent)
+  local width = split and math.min(54, math.floor(parent_width * 0.36)) or math.max(1, math.min(78, vim.o.columns - 6))
+  local lines, marks = {}, {}
 
-  local use_split = parent_win ~= nil
-    and vim.api.nvim_win_is_valid(parent_win)
-    and not is_floating_win(parent_win)
-    and parent_w >= 100
-  local panel_width = use_split and math.min(50, math.max(36, math.floor(parent_w * 0.34)))
-    or math.min(76, math.max(36, vim.o.columns - 8))
+  local function mark(line, start_col, end_col, hl, priority)
+    if end_col > start_col then
+      marks[#marks + 1] = { line, start_col, end_col, hl, priority }
+    end
+  end
 
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].buflisted = false
-  vim.bo[buf].filetype = "specio_inspector"
-  vim.bo[buf].syntax = ""
-  vim.b[buf].minihipatterns_disable = true
-  vim.b[buf].snacks_statuscolumn = false
+  local function push(line, hl)
+    if hl then mark(#lines, 0, #line, hl) end
+    lines[#lines + 1] = line
+  end
 
+  local function push_kv(label, value, hl)
+    local prefix = " " .. label .. "  "
+    local value_lines = vim.split(tostring(value), "\n", { plain = true })
+    for i, item in ipairs(value_lines) do
+      if i == 1 then
+        mark(#lines, 1, #prefix, "SpecioInspectorLabel")
+      end
+      mark(#lines, #prefix, #prefix + #item, hl or "SpecioText")
+      push((i == 1 and prefix or string.rep(" ", #prefix)) .. item)
+    end
+  end
+
+  local rule = " " .. text.rule(g.rule, math.max(0, width - 2))
+  push(text.fit_cell(" " .. icons.get("inspector") .. " " .. title, width, "left", g.ellipsis, false), "SpecioTitle")
+  push(rule, "SpecioSeparator")
+
+  local function open(actions)
+    local buf = frame.buffer("specio_inspector")
+
+    actions[#actions + 1] = inspector_action("close", "Close inspector", "close", { "q", "<Esc>" }, function()
+      M.close(session)
+    end)
+    local info = { buf = buf, parent_win = parent, data = data, actions = actions }
+    local ctx = { session = session, view = "inspector", panel = info, buf = buf }
+
+    if cfg.ui.show_help then
+      push("")
+      push(rule, "SpecioSeparator")
+      local hints = {}
+      for _, action in ipairs(actions) do hints[#hints + 1] = { action, action.label } end
+      chrome.hints(lines, mark, ctx, hints, width, g)
+    end
+
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    for _, m in ipairs(marks) do
+      vim.api.nvim_buf_set_extmark(buf, NS, m[1], m[2], { end_col = m[3], hl_group = m[4], priority = m[5] })
+    end
+
+    local win
+    if split then
+      win = frame.open(buf, true, { win = parent, split = "right", width = width })
+    else
+      local height = math.max(1, math.min(#lines, vim.o.lines - vim.o.cmdheight - 4))
+      win = frame.open(buf, true, frame.center(width, height))
+    end
+    frame.style(win)
+    vim.wo[win].wrap = true
+    vim.wo[win].linebreak = true
+    vim.wo[win].number = false
+    vim.wo[win].relativenumber = false
+    vim.wo[win].signcolumn = "no"
+    vim.wo[win].cursorline = false
+    vim.wo[win].statuscolumn = ""
+    vim.wo[win].winbar = ""
+
+    info.win = win
+    session.inspector = info
+    vim.api.nvim_create_autocmd("BufWipeout", {
+      buffer = buf,
+      once = true,
+      callback = function()
+        if session.inspector == info then session.inspector = nil end
+      end,
+    })
+    registry.bind(ctx)
+  end
+  return push, push_kv, open, rule, g
+end
+
+function M.open(session, data)
+  local push, push_kv, open, rule, g = panel(session, "Cell Inspector", data)
   local cell = data.cell or {}
   local src = data.source or {}
   local kind = cell.kind or "string"
-  local rule = text.rule(g.rule, math.max(24, panel_width - 2))
 
-  local lines = {}
-  local hl_marks = {}
-
-  local function push(line, hl_group, col_start, col_end)
-    table.insert(lines, line)
-    if hl_group then
-      table.insert(hl_marks, {
-        line = #lines - 1,
-        hl = hl_group,
-        col_start = col_start or 0,
-        col_end = col_end or #line,
-      })
-    end
-  end
-
-  local function push_kv(label, value, val_hl)
-    local prefix = " " .. label .. ": "
-    local line = prefix .. value
-    table.insert(lines, line)
-    local lnum = #lines - 1
-    table.insert(hl_marks, { line = lnum, hl = "SpecioInspectorLabel", col_start = 1, col_end = #prefix })
-    if val_hl then
-      table.insert(hl_marks, { line = lnum, hl = val_hl, col_start = #prefix, col_end = #line })
-    end
-  end
-
-  push(" Cell Inspector", "SpecioTitle")
-  push(" " .. rule, "SpecioSeparator")
   push_kv("Column", string.format("%s (#%d)", data.column_name or "", (data.col_index or 0) + 1))
   push_kv(
     "Row",
@@ -142,127 +207,18 @@ function M.open(session, data)
     end
   end
 
-  push("", nil)
-  push(" " .. rule, "SpecioSeparator")
-  push(" y Copy value   gd Jump to source   q Close", "SpecioHintDesc")
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-
-  for _, m in ipairs(hl_marks) do
-    pcall(vim.api.nvim_buf_set_extmark, buf, NS, m.line, m.col_start, {
-      end_col = m.col_end,
-      hl_group = m.hl,
-    })
-  end
-
-  local win
-  if use_split then
-    vim.api.nvim_set_current_win(parent_win)
-    vim.cmd("botright " .. tostring(panel_width) .. "vsplit")
-    win = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_buf(win, buf)
-  else
-    local height = math.min(math.max(12, #lines + 1), math.max(12, vim.o.lines - 6))
-    local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
-    local col = math.max(1, math.floor((vim.o.columns - panel_width) / 2))
-    win = vim.api.nvim_open_win(buf, true, {
-      relative = "editor",
-      width = panel_width,
-      height = height,
-      row = row,
-      col = col,
-      style = "minimal",
-      border = cfg.ui.border,
-      title = " Cell Inspector ",
-      title_pos = "left",
-    })
-  end
-
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false
-
-  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = data }
-
-  local function close_self()
-    M.close(session)
-  end
-
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close_self, map_opts)
-  vim.keymap.set("n", "<Esc>", close_self, map_opts)
-  vim.keymap.set("n", "y", function()
-    copy_to_registers(cell.raw or "", "cell value")
-  end, map_opts)
-  vim.keymap.set("n", "gd", function()
-    close_self()
-    session:jump_to_source(src)
-  end, map_opts)
+  open({
+    copy("value", "cell value", "y", cell.raw),
+    source_action(session, src),
+  })
 end
 
----Open the adaptive Node Inspector for a JSON / JSONL tree node.
----@param session table
----@param inspection table TreeNodeInspection from backend
 function M.open_node(session, inspection)
-  M.close(session)
-
-  local cfg = config.get()
-  local g = text.glyphs(cfg.ui.icons)
-  local parent_win = resolve_parent_win(session)
-  local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
-      and vim.api.nvim_win_get_width(parent_win)
-    or vim.o.columns
-
-  local use_split = parent_win ~= nil
-    and vim.api.nvim_win_is_valid(parent_win)
-    and not is_floating_win(parent_win)
-    and parent_w >= 100
-  local panel_width = use_split and math.min(54, math.max(38, math.floor(parent_w * 0.36)))
-    or math.min(80, math.max(40, vim.o.columns - 8))
-
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].buflisted = false
-  vim.bo[buf].filetype = "specio_inspector"
-  vim.bo[buf].syntax = ""
-  vim.b[buf].minihipatterns_disable = true
-  vim.b[buf].snacks_statuscolumn = false
-
+  local push, push_kv, open, rule = panel(session, "Node Inspector", inspection)
   local node = inspection.node or {}
   local src = inspection.source or {}
   local kind = node.kind or "string"
-  local rule = text.rule(g.rule, math.max(24, panel_width - 2))
 
-  local lines = {}
-  local hl_marks = {}
-
-  local function push(line, hl_group)
-    table.insert(lines, line)
-    if hl_group then
-      table.insert(hl_marks, { line = #lines - 1, hl = hl_group, col_start = 0, col_end = #line })
-    end
-  end
-
-  local function push_kv(label, value, val_hl)
-    local prefix = " " .. label .. ": "
-    local line = prefix .. value
-    table.insert(lines, line)
-    local lnum = #lines - 1
-    table.insert(hl_marks, { line = lnum, hl = "SpecioInspectorLabel", col_start = 1, col_end = #prefix })
-    if val_hl then
-      table.insert(hl_marks, { line = lnum, hl = val_hl, col_start = #prefix, col_end = #line })
-    end
-  end
-
-  push(" Node Inspector", "SpecioTitle")
-  push(" " .. rule, "SpecioSeparator")
   push_kv("Node", node.label or "root", "SpecioTreeKey")
   local type_str = kind
   if node.is_container then
@@ -307,136 +263,24 @@ function M.open_node(session, inspection)
     end
   end
 
-  push("", nil)
-  push(" " .. rule, "SpecioSeparator")
-  push(" y Value  Y Subtree  p Pointer  P Path  gd Source  q Close", "SpecioHintDesc")
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-
-  for _, m in ipairs(hl_marks) do
-    pcall(vim.api.nvim_buf_set_extmark, buf, NS, m.line, m.col_start, {
-      end_col = m.col_end,
-      hl_group = m.hl,
-    })
-  end
-
-  local win
-  if use_split then
-    vim.api.nvim_set_current_win(parent_win)
-    vim.cmd("botright " .. tostring(panel_width) .. "vsplit")
-    win = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_buf(win, buf)
-  else
-    local height = math.min(math.max(14, #lines + 1), math.max(14, vim.o.lines - 6))
-    local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
-    local col = math.max(1, math.floor((vim.o.columns - panel_width) / 2))
-    win = vim.api.nvim_open_win(buf, true, {
-      relative = "editor",
-      width = panel_width,
-      height = height,
-      row = row,
-      col = col,
-      style = "minimal",
-      border = cfg.ui.border,
-      title = " Node Inspector ",
-      title_pos = "left",
-    })
-  end
-
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false
-
-  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
-
-  local function close_self()
-    M.close(session)
-  end
-
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close_self, map_opts)
-  vim.keymap.set("n", "<Esc>", close_self, map_opts)
-  vim.keymap.set("n", "y", function()
-    copy_to_registers(inspection.raw_value or "", "node value")
-  end, map_opts)
-  vim.keymap.set("n", "Y", function()
-    copy_to_registers(inspection.subtree_json or "", "JSON subtree")
-  end, map_opts)
-  vim.keymap.set("n", "p", function()
-    copy_to_registers(node.pointer or "", "JSON Pointer")
-  end, map_opts)
-  vim.keymap.set("n", "P", function()
-    copy_to_registers(node.jsonpath or "$", "JSONPath")
-  end, map_opts)
-  vim.keymap.set("n", "gd", function()
-    close_self()
-    session:jump_to_source(src)
-  end, map_opts)
+  local actions = { copy("value", "node value", "y", inspection.raw_value) }
+  local subtree = copy("subtree", "JSON subtree", "Y", inspection.subtree_json)
+  subtree.available = function() return node.is_container end
+  vim.list_extend(actions, {
+    subtree,
+    copy("pointer", "JSON Pointer", "p", node.pointer),
+    copy("path", "JSONPath", "P", node.jsonpath or "$"),
+    source_action(session, src),
+  })
+  open(actions)
 end
 
----Open the adaptive Workbook Cell Inspector (displays original Excel ref, formula, and stored cached value).
----@param session table
----@param inspection table WorkbookCellInspection from backend
 function M.open_workbook_cell(session, inspection)
-  M.close(session)
-
-  local cfg = config.get()
-  local g = text.glyphs(cfg.ui.icons)
-  local parent_win = resolve_parent_win(session)
-  local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
-      and vim.api.nvim_win_get_width(parent_win)
-    or vim.o.columns
-
-  local use_split = parent_win ~= nil
-    and vim.api.nvim_win_is_valid(parent_win)
-    and not is_floating_win(parent_win)
-    and parent_w >= 100
-  local panel_width = use_split and math.min(54, math.max(38, math.floor(parent_w * 0.36)))
-    or math.min(80, math.max(40, vim.o.columns - 8))
-
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].buflisted = false
-  vim.bo[buf].filetype = "specio_inspector"
-  vim.bo[buf].syntax = ""
-  vim.b[buf].minihipatterns_disable = true
-  vim.b[buf].snacks_statuscolumn = false
-
+  local push, push_kv, open, rule = panel(session, "Workbook Cell Inspector", inspection)
   local cell = inspection.cell or {}
   local kind = cell.kind or "blank"
   local formula = (inspection.formula and inspection.formula ~= vim.NIL) and inspection.formula or nil
-  local rule = text.rule(g.rule, math.max(24, panel_width - 2))
 
-  local lines = {}
-  local hl_marks = {}
-
-  local function push(line, hl_group)
-    table.insert(lines, line)
-    if hl_group then
-      table.insert(hl_marks, { line = #lines - 1, hl = hl_group, col_start = 0, col_end = #line })
-    end
-  end
-
-  local function push_kv(label, value, val_hl)
-    local prefix = " " .. label .. ": "
-    local line = prefix .. value
-    table.insert(lines, line)
-    local lnum = #lines - 1
-    table.insert(hl_marks, { line = lnum, hl = "SpecioInspectorLabel", col_start = 1, col_end = #prefix })
-    if val_hl then
-      table.insert(hl_marks, { line = lnum, hl = val_hl, col_start = #prefix, col_end = #line })
-    end
-  end
-
-  push(" Workbook Cell Inspector", "SpecioTitle")
-  push(" " .. rule, "SpecioSeparator")
   push_kv("Cell", inspection.full_ref or inspection.cell_ref or "", "SpecioTitle")
   push_kv("Sheet", inspection.sheet_name or "", "SpecioKey")
   push_kv("Type", kind, highlights.for_value(kind, cell.raw))
@@ -489,131 +333,17 @@ function M.open_workbook_cell(session, inspection)
     end
   end
 
-  push("", nil)
-  push(" " .. rule, "SpecioSeparator")
-  push(
-    formula and " y Copy value   f Copy formula   q Close" or " y Copy value   q Close",
-    "SpecioHintDesc"
-  )
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-
-  for _, m in ipairs(hl_marks) do
-    pcall(vim.api.nvim_buf_set_extmark, buf, NS, m.line, m.col_start, {
-      end_col = m.col_end,
-      hl_group = m.hl,
-    })
-  end
-
-  local win
-  if use_split then
-    vim.api.nvim_set_current_win(parent_win)
-    vim.cmd("botright " .. tostring(panel_width) .. "vsplit")
-    win = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_buf(win, buf)
-  else
-    local height = math.min(math.max(12, #lines + 1), math.max(12, vim.o.lines - 6))
-    local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
-    local col = math.max(1, math.floor((vim.o.columns - panel_width) / 2))
-    win = vim.api.nvim_open_win(buf, true, {
-      relative = "editor",
-      width = panel_width,
-      height = height,
-      row = row,
-      col = col,
-      style = "minimal",
-      border = cfg.ui.border,
-      title = " Workbook Cell Inspector ",
-      title_pos = "left",
-    })
-  end
-
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false
-
-  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
-
-  local function close_self()
-    M.close(session)
-  end
-
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close_self, map_opts)
-  vim.keymap.set("n", "<Esc>", close_self, map_opts)
-  vim.keymap.set("n", "y", function()
-    copy_to_registers(cell.raw or "", "cell value")
-  end, map_opts)
-  if formula then
-    vim.keymap.set("n", "f", function()
-      copy_to_registers(formula, "formula")
-    end, map_opts)
-  end
+  local actions = { copy("value", "cell value", "y", cell.raw) }
+  if formula then actions[#actions + 1] = copy("formula", "formula", "f", formula) end
+  open(actions)
 end
 
----Open the adaptive Event Inspector for a log / event stream entry (multiline stack traces & structured fields).
----@param session table
----@param inspection table EventInspection from backend
 function M.open_event(session, inspection)
-  M.close(session)
-
-  local cfg = config.get()
-  local g = text.glyphs(cfg.ui.icons)
-  local parent_win = resolve_parent_win(session)
-  local parent_w = (parent_win and vim.api.nvim_win_is_valid(parent_win))
-      and vim.api.nvim_win_get_width(parent_win)
-    or vim.o.columns
-
-  local use_split = parent_win ~= nil
-    and vim.api.nvim_win_is_valid(parent_win)
-    and not is_floating_win(parent_win)
-    and parent_w >= 100
-  local panel_width = use_split and math.min(58, math.max(40, math.floor(parent_w * 0.40)))
-    or math.min(84, math.max(40, vim.o.columns - 8))
-
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].swapfile = false
-  vim.bo[buf].buflisted = false
-  vim.bo[buf].filetype = "specio_inspector"
-  vim.bo[buf].syntax = ""
-  vim.b[buf].minihipatterns_disable = true
-  vim.b[buf].snacks_statuscolumn = false
-
+  local push, push_kv, open, rule = panel(session, "Event Inspector", inspection)
   local src = inspection.source or {}
   local sev = inspection.severity or "unknown"
   local sev_hl = highlights.for_severity(sev)
-  local rule = text.rule(g.rule, math.max(24, panel_width - 2))
 
-  local lines = {}
-  local hl_marks = {}
-
-  local function push(line, hl_group)
-    table.insert(lines, line)
-    if hl_group then
-      table.insert(hl_marks, { line = #lines - 1, hl = hl_group, col_start = 0, col_end = #line })
-    end
-  end
-
-  local function push_kv(label, value, val_hl)
-    local prefix = " " .. label .. ": "
-    local line = prefix .. value
-    table.insert(lines, line)
-    local lnum = #lines - 1
-    table.insert(hl_marks, { line = lnum, hl = "SpecioInspectorLabel", col_start = 1, col_end = #prefix })
-    if val_hl then
-      table.insert(hl_marks, { line = lnum, hl = val_hl, col_start = #prefix, col_end = #line })
-    end
-  end
-
-  push(" Event Inspector", "SpecioTitle")
-  push(" " .. rule, "SpecioSeparator")
   push_kv(
     "Event",
     string.format(
@@ -672,67 +402,10 @@ function M.open_event(session, inspection)
     push(" " .. vl, hl)
   end
 
-  push("", nil)
-  push(" " .. rule, "SpecioSeparator")
-  push(" y Copy raw event   gd Jump to source   q Close", "SpecioHintDesc")
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-
-  for _, m in ipairs(hl_marks) do
-    pcall(vim.api.nvim_buf_set_extmark, buf, NS, m.line, m.col_start, {
-      end_col = m.col_end,
-      hl_group = m.hl,
-    })
-  end
-
-  local win
-  if use_split then
-    vim.api.nvim_set_current_win(parent_win)
-    vim.cmd("botright " .. tostring(panel_width) .. "vsplit")
-    win = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_buf(win, buf)
-  else
-    local height = math.min(math.max(14, #lines + 1), math.max(14, vim.o.lines - 6))
-    local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
-    local col = math.max(1, math.floor((vim.o.columns - panel_width) / 2))
-    win = vim.api.nvim_open_win(buf, true, {
-      relative = "editor",
-      width = panel_width,
-      height = height,
-      row = row,
-      col = col,
-      style = "minimal",
-      border = cfg.ui.border,
-      title = " Event Inspector ",
-      title_pos = "left",
-    })
-  end
-
-  vim.wo[win].wrap = true
-  vim.wo[win].linebreak = true
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false
-
-  session.inspector = { buf = buf, win = win, parent_win = parent_win, data = inspection }
-
-  local function close_self()
-    M.close(session)
-  end
-
-  local map_opts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close_self, map_opts)
-  vim.keymap.set("n", "<Esc>", close_self, map_opts)
-  vim.keymap.set("n", "y", function()
-    copy_to_registers(inspection.raw_text or "", "raw event")
-  end, map_opts)
-  vim.keymap.set("n", "gd", function()
-    close_self()
-    session:jump_to_source(src)
-  end, map_opts)
+  open({
+    copy("event", "raw event", "y", inspection.raw_text),
+    source_action(session, src),
+  })
 end
 
 ---@param session table

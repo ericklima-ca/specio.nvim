@@ -1,4 +1,6 @@
 local config = require("specio.config")
+local icons = require("specio.ui.icons")
+local modal = require("specio.ui.modal")
 local session_mod = require("specio.session")
 
 local M = {}
@@ -51,12 +53,12 @@ end
 function M.build_items(sessions, current_session_id, opts)
   opts = opts or {}
   local cfg = config.get()
-  local icons = opts.icons
-  if icons == nil then
-    icons = cfg.ui.icons
+  local use_icons = opts.icons
+  if use_icons == nil then
+    use_icons = cfg.ui.icons
   end
   local cwd = opts.cwd or vim.fn.getcwd()
-  local sep = icons and " · " or " | "
+  local sep = icons.glyphs(use_icons).sep
 
   local name_counts = {}
   for _, s in ipairs(sessions) do
@@ -160,46 +162,6 @@ function M.filter_items(items, query)
   return out
 end
 
----@param preference string|nil "auto" | "native" | "snacks" | "telescope"
----@return "snacks"|"telescope"|"native", boolean fallback_warn
-function M.resolve_backend(preference)
-  local pref = preference or config.get().ui.picker or "auto"
-
-  local function has_snacks()
-    return type(_G.Snacks) == "table"
-      and type(_G.Snacks.picker) == "table"
-      and type(_G.Snacks.picker.pick) == "function"
-  end
-
-  local function has_telescope()
-    local ok = pcall(require, "telescope.pickers")
-    return ok
-  end
-
-  if pref == "native" then
-    return "native", false
-  elseif pref == "snacks" then
-    if has_snacks() then
-      return "snacks", false
-    end
-    return "native", true
-  elseif pref == "telescope" then
-    if has_telescope() then
-      return "telescope", false
-    end
-    return "native", true
-  end
-
-  -- "auto": prefer already-available pickers with zero mandatory dependencies.
-  if has_snacks() then
-    return "snacks", false
-  end
-  if has_telescope() then
-    return "telescope", false
-  end
-  return "native", false
-end
-
 ---@param item table
 ---@param opts table|nil
 local function focus_item(item, opts)
@@ -214,132 +176,36 @@ local function focus_item(item, opts)
   })
 end
 
----@param items table[]
----@param opts table
-local function open_native(items, opts)
-  vim.ui.select(items, {
-    prompt = "Specio Workspaces:",
-    kind = "specio_workspaces",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice then
-      focus_item(choice, opts)
+-- Distinguish same-named sources without spending the row on their shared parent path.
+local function display_paths(items)
+  local counts, suffixes, paths = {}, {}, {}
+  for _, item in ipairs(items) do
+    if item.disambiguation then
+      counts[item.name] = counts[item.name] or {}
+      suffixes[item] = {}
+      local path = item.disambiguation
+      repeat
+        table.insert(suffixes[item], 1, path)
+        counts[item.name][path] = (counts[item.name][path] or 0) + 1
+        path = path:match("^[^/]*/(.+)$")
+      until not path
     end
-  end)
-end
-
----@param items table[]
----@param opts table
----@return boolean ok
-local function open_snacks(items, opts)
-  local cfg = config.get()
-  local sep = cfg.ui.icons and " · " or " | "
-  local ok = pcall(function()
-    local snacks_items = {}
-    for idx, item in ipairs(items) do
-      table.insert(snacks_items, {
-        idx = idx,
-        text = item.search_text,
-        buf = item.buf,
-        file = item.path,
-        specio_item = item,
-      })
+  end
+  for item, choices in pairs(suffixes) do
+    local label = choices[1] .. " / buf " .. tostring(item.buf or item.session_id)
+    for _, choice in ipairs(choices) do
+      if counts[item.name][choice] == 1 then
+        label = choice
+        break
+      end
     end
-
-    _G.Snacks.picker.pick({
-      title = "Specio Workspaces",
-      items = snacks_items,
-      format = function(entry)
-        local it = entry.specio_item
-        local ret = {}
-        table.insert(ret, { it.name, it.is_current and "SpecioTitle" or "Normal" })
-        if it.disambiguation then
-          table.insert(ret, { "  (" .. it.disambiguation .. ")", "SpecioTreePath" })
-        end
-        table.insert(ret, { "  [" .. it.format .. sep .. it.view .. "]", "SpecioKey" })
-        if #it.status_tags > 0 then
-          table.insert(ret, { "  (" .. table.concat(it.status_tags, ", ") .. ")", "SpecioStatus" })
-        end
-        return ret
-      end,
-      confirm = function(picker, entry)
-        picker:close()
-        if entry and entry.specio_item then
-          focus_item(entry.specio_item, opts)
-        end
-      end,
-    })
-  end)
-  return ok
-end
-
----@param items table[]
----@param opts table
----@return boolean ok
-local function open_telescope(items, opts)
-  local ok = pcall(function()
-    local pickers = require("telescope.pickers")
-    local finders = require("telescope.finders")
-    local conf = require("telescope.config").values
-    local actions = require("telescope.actions")
-    local action_state = require("telescope.actions.state")
-
-    pickers
-      .new({}, {
-        prompt_title = "Specio Workspaces",
-        finder = finders.new_table({
-          results = items,
-          entry_maker = function(item)
-            return {
-              value = item,
-              display = item.label,
-              ordinal = item.search_text,
-              bufnr = item.buf,
-              path = item.path,
-            }
-          end,
-        }),
-        sorter = conf.generic_sorter({}),
-        attach_mappings = function(prompt_bufnr, map)
-          local function select_with(focus_opts)
-            local entry = action_state.get_selected_entry()
-            actions.close(prompt_bufnr)
-            if entry and entry.value then
-              focus_item(entry.value, focus_opts)
-            end
-          end
-
-          actions.select_default:replace(function()
-            select_with(opts)
-          end)
-          actions.select_horizontal:replace(function()
-            select_with({ layout = "split", force_layout = true })
-          end)
-          actions.select_vertical:replace(function()
-            select_with({ layout = "vsplit", force_layout = true })
-          end)
-          actions.select_tab:replace(function()
-            select_with({ layout = "tab", force_layout = true })
-          end)
-          map("i", "<C-d>", function()
-            local entry = action_state.get_selected_entry()
-            actions.close(prompt_bufnr)
-            if entry and entry.value and entry.value.session then
-              entry.value.session:close()
-            end
-          end)
-          return true
-        end,
-      })
-      :find()
-  end)
-  return ok
+    paths[item] = label
+  end
+  return paths
 end
 
 ---Open the lightweight Specio workspace switcher.
----@param opts table|nil { query?: string, picker?: string, layout?: string }
+---@param opts table|nil { query?: string, layout?: string }
 function M.open(opts)
   opts = opts or {}
   local sessions = session_mod.list()
@@ -350,6 +216,9 @@ function M.open(opts)
 
   local current = session_mod.current()
   local items = M.build_items(sessions, current and current.session_id or nil)
+
+  local paths = display_paths(items)
+  local sep = icons.glyphs(config.get().ui.icons).sep
 
   if type(opts.query) == "string" and vim.trim(opts.query) ~= "" then
     local matched = M.filter_items(items, opts.query)
@@ -366,25 +235,45 @@ function M.open(opts)
     items = matched
   end
 
-  local backend, warned = M.resolve_backend(opts.picker)
-  if warned then
-    vim.notify(
-      string.format("Specio: configured picker '%s' is unavailable; using native selector", opts.picker or config.get().ui.picker),
-      vim.log.levels.INFO
-    )
+  local function in_layout(layout)
+    return function(item)
+      focus_item(item, { layout = layout, force_layout = true })
+    end
   end
 
-  if backend == "snacks" then
-    if not open_snacks(items, opts) then
-      open_native(items, opts)
-    end
-  elseif backend == "telescope" then
-    if not open_telescope(items, opts) then
-      open_native(items, opts)
-    end
-  else
-    open_native(items, opts)
-  end
+  modal.select(items, {
+    title = "Specio Workspaces",
+    icon = "workspaces",
+    verb = "Switch",
+    details = true,
+    footer = "Enter Switch   ^X Split   ^V Vsplit   ^T Tab   ^D Close   Esc Cancel",
+    keys = {
+      ["<C-x>"] = in_layout("split"),
+      ["<C-v>"] = in_layout("vsplit"),
+      ["<C-t>"] = in_layout("tab"),
+      ["<C-d>"] = function(item)
+        if item and not item.session.closed then item.session:close() end
+      end,
+    },
+    format_entry = function(item)
+      local parts = { item.name }
+      if paths[item] then
+        parts[#parts + 1] = "(" .. paths[item] .. ")"
+      end
+      parts[#parts + 1] = "[" .. item.format .. sep .. item.view .. "]"
+      if #item.status_tags > 0 then
+        parts[#parts + 1] = table.concat(item.status_tags, ", ")
+      end
+      return {
+        label = table.concat(parts, "  "),
+        search = item.search_text,
+        icon = item.view,
+        description = item.path,
+      }
+    end,
+  }, function(item)
+    focus_item(item, opts)
+  end)
 end
 
 return M

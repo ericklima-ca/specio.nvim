@@ -586,6 +586,7 @@ name = "specio-core"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "chrono",
  "csv",
  "quick-xml",
  "regex",
